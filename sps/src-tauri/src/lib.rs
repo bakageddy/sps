@@ -1,7 +1,9 @@
+pub mod agents;
 pub mod arg;
 pub mod error;
 pub mod handlers;
 pub mod ingest;
+pub mod logging;
 pub mod parser;
 pub mod store;
 pub mod types;
@@ -11,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use crate::{
-    arg::Command,
+    arg::{AgentsTopic, Command},
     store::{Store, sql},
     types::AppState,
 };
@@ -22,9 +24,13 @@ use handlers::{
     healthmeter::*, notes::*, parse::*, runningquery::*, sql::*, stuckquery::*, stuckthread::*,
     threaddump::*,
 };
-use ingest::handlers::{glowroot_connect, glowroot_agents, glowroot_agent_layout, glowroot_count};
+use ingest::handlers::{
+    glowroot_agent_layout, glowroot_agents, glowroot_cancel, glowroot_connect, glowroot_count,
+    glowroot_disconnect, glowroot_fetch_trace, glowroot_ingest, glowroot_login, glowroot_runs,
+};
+use ingest::session::GlowrootState;
 use tauri::Manager;
-use tracing::{info, level_filters::LevelFilter, warn};
+use tracing::{info, warn};
 
 pub fn launch(database: Option<PathBuf>) {
     let database = database.clone();
@@ -33,7 +39,7 @@ pub fn launch(database: Option<PathBuf>) {
             let store = Store::init(database)?;
             let state = AppState {
                 store,
-                client: None,
+                glowroot: GlowrootState::default(),
             };
             app.manage(Mutex::new(state));
             Ok(())
@@ -101,9 +107,15 @@ pub fn launch(database: Option<PathBuf>) {
             sql_export_csv,
             healthmeter_info,
             glowroot_connect,
+            glowroot_login,
+            glowroot_disconnect,
             glowroot_agents,
             glowroot_agent_layout,
             glowroot_count,
+            glowroot_ingest,
+            glowroot_cancel,
+            glowroot_runs,
+            glowroot_fetch_trace,
         ])
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
@@ -112,18 +124,35 @@ pub fn launch(database: Option<PathBuf>) {
 }
 
 pub fn run() {
-    let subscriber = tracing_subscriber::fmt()
-        .with_file(true)
-        .with_thread_ids(false)
-        .with_max_level(LevelFilter::DEBUG)
-        .log_internal_errors(true)
-        .finish();
-    tracing::subscriber::set_global_default(subscriber).expect("Unable to init logging system");
+    logging::init();
     let args = AppArgs::parse();
     if let Some(command) = args.command {
         match command {
             Command::Launch { database } => {
                 launch(database);
+            }
+            Command::Agents { topic } => {
+                let guide = match topic {
+                    None => agents::BUNDLE,
+                    Some(AgentsTopic::Glowroot) => agents::GLOWROOT,
+                };
+                match agents::render(guide) {
+                    Ok(text) => print!("{text}"),
+                    Err(e) => {
+                        warn!("Cannot print the guide: {e}");
+                        std::process::exit(1);
+                    }
+                }
+            }
+            Command::Logs => match logging::log_dir() {
+                Some(dir) => println!("{}", dir.display()),
+                None => {
+                    warn!("No home directory, so no log folder");
+                    std::process::exit(1);
+                }
+            },
+            Command::Glowroot { command } => {
+                std::process::exit(ingest::cli::main(command));
             }
             Command::Schema { database } => {
                 let store = match Store::init(Some(&database)) {

@@ -4,19 +4,23 @@
 	 * values before anything heavy starts, so a 7-day window on a busy
 	 * Central is not a surprise.
 	 */
-	import { count, form, session } from "$lib/glowroot.svelte";
+	import { count, filterCount, form, session } from "$lib/glowroot.svelte";
 
 	const num = new Intl.NumberFormat();
 
 	/** slow and error listings can contain the same trace, so the sum is an upper bound */
 	const total = $derived(session.counts?.reduce((n, c) => n + c.slow + c.error, 0) ?? null);
 	const cap = $derived(Math.max(1, Math.floor(Number(form.maxTraces.value)) || 1));
+	/** the count endpoint cannot apply these, so the run will find fewer */
+	const narrowed = $derived(
+		filterCount() > 0 || Number(form.minSeconds.value) > 0 || form.maxSeconds.value.trim() !== "",
+	);
 </script>
 
 <div class="count">
 	<button type="button" onclick={() => void count()} disabled={session.busy === "count" || session.layout === null}>
 		<!-- both labels share one grid cell so the button keeps the width of the longer one -->
-		<span class="label" class:off={session.busy === "count"}>Count matching traces</span>
+		<span class="label" class:off={session.busy === "count"}>Count traces in window</span>
 		<span class="label" class:off={session.busy !== "count"}>Counting…</span>
 	</button>
 	{#if session.counts}
@@ -38,7 +42,9 @@
 			<span class="summary">
 				up to <b class="mono">{num.format(Math.min(total, cap))}</b> to fetch
 				{#if total > cap}<span class="warn">(cap {num.format(cap)} of {num.format(total)})</span>{/if}
-				<span class="muted">· slow and error can overlap</span>
+				<span class="muted">
+					· slow and error can overlap{#if narrowed}; duration and filters narrow it further{/if}
+				</span>
 			</span>
 		{/if}
 	{/if}

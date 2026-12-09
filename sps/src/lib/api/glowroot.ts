@@ -114,14 +114,34 @@ export interface IngestOptions {
 	durationMillisHigh: number | null;
 	/** cap on traces fetched; the NEWEST by capture time win when it bites */
 	maxTraces: number;
-	/** concurrent requests = HTTP/1.1 connections, 1..=32 */
+	/** concurrent requests = HTTP/1.1 connections, 1..=32. An upper bound:
+	 *  the backend halves it while the collector answers 503/429 or
+	 *  throttles, and grows it back as requests succeed. */
 	workers: number;
+	/** the most requests the run starts per second, 1..=1000; null = no cap */
+	requestsPerSecond: number | null;
 	/** which parts to fetch besides the header, which is always stored */
 	entries: boolean;
 	queries: boolean;
 	profiles: boolean;
 	/** drop traces already stored for that agent before the cap is applied */
 	skipExisting: boolean;
+	/** how much of each listed trace to fetch; absent = "full". "points"
+	 *  stores only the points (no request per trace), "headers" one request
+	 *  per trace without entries, queries or profiles. */
+	mode?: IngestMode;
+}
+
+export type IngestMode = "points" | "headers" | "full";
+
+/** What `glowroot_fetch_trace` stored. */
+export interface SingleTrace {
+	agentId: string;
+	traceId: string;
+	entries: number;
+	queries: number;
+	profiles: number;
+	queryTexts: number;
 }
 
 export interface TraceCount {
@@ -145,6 +165,8 @@ export interface IngestRun {
 	total: number;
 	stored: number;
 	failed: number;
+	/** why a run failed ("interrupted" after a crash); null otherwise */
+	message: string | null;
 	options: IngestOptions;
 }
 
@@ -233,8 +255,10 @@ export function glowrootAgentLayout(agentRollupId: string): Promise<AgentLayout>
 }
 
 /**
- * How many traces the given options would list, per type, before anything
- * heavy starts. Ignores workers/parts/maxTraces/skipExisting.
+ * How many traces sit in the window, per type, before anything heavy starts:
+ * an upper bound for the run. The count endpoint takes only the window, agent,
+ * type and name, so the duration band and the text filters narrow the run
+ * further without showing here. Ignores workers/parts/maxTraces/skipExisting.
  *
  * ```rust
  * #[tauri::command]
@@ -243,9 +267,8 @@ export function glowrootAgentLayout(agentRollupId: string): Promise<AgentLayout>
  * ```
  * REQUIREMENTS: one count request per selected type and family, in the
  * order of `options.transactionTypes`; a family the options turned off
- * reports 0. Uses the same filters as listing (duration band, name, headline, user,
- * error message, attribute, window)
- * so the number matches what the run will find.
+ * reports 0. Send the window, agent, type and name only: the endpoint
+ * rejects the duration band and the text filters.
  */
 export function glowrootCount(options: IngestOptions): Promise<TraceCount[]> {
 	return invoke("glowroot_count", { options });
@@ -299,4 +322,23 @@ export function glowrootCancel(runId: number): Promise<void> {
  */
 export function glowrootRuns(): Promise<IngestRun[]> {
 	return invoke("glowroot_runs");
+}
+
+/**
+ * Fetch one trace with everything it has (entries, queries, query texts,
+ * profiles) and store it, replacing an earlier copy, such as the header a
+ * headers-mode run stored. For the trace browser: list points, then fetch the
+ * traces a person opens.
+ *
+ * ```rust
+ * #[tauri::command]
+ * async fn glowroot_fetch_trace(agent_id: String, trace_id: String, state: ...)
+ *     -> Result<SingleTrace, String>
+ * ```
+ * REQUIREMENTS: a session exists; Err with a readable message when the
+ * collector no longer has the trace. The stored trace belongs to no run
+ * (run id 0).
+ */
+export function glowrootFetchTrace(agentId: string, traceId: string): Promise<SingleTrace> {
+	return invoke("glowroot_fetch_trace", { agentId, traceId });
 }

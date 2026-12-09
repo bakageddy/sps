@@ -258,104 +258,87 @@ the spec; reconcile against them, not memory.
 
 ## Backend — Glowroot ingest (contracts: `src/lib/api/glowroot.ts`, `glowroot-events.ts`; wire reference: `docs/glowroot-http-api.md`)
 
-The frontend page (`/glowroot`, last in the sidebar beside the SQL Console) is done and waits on these. Nothing under
-`src-tauri/` was touched. The `ingest` module stub and the commented-out
-`pub mod ingest;` in `lib.rs` are yours.
+Backend and frontend are both in. Verified against the load-simulation Central
+(0.14.8-beta.4): a 20-trace run stored 20 traces with their entries, queries,
+query texts, timers and profiles in under two seconds. Also verified against an
+embedded 0.14.0 (offline viewer on localhost:4000): about 2,000 requests over at
+most 5 connections.
 
-**Commands** (exact names and argument shapes are in the contract file):
-- [ ] `glowroot_connect(url)`, `glowroot_login(username, password)`,
-      `glowroot_disconnect()` — one session at a time in `AppState`: a
-      `reqwest` client with a cookie jar, HTTP/1.1 only, idle pool of 32 per
-      host, 10 s connect timeout, 60 s request timeout, plus the base URL and
-      the cached layout. Failed login is HTTP 200 with an incorrect-login
-      flag, not a 401.
-- [ ] `glowroot_agents(top_level_id, from, to)` — Central only; top-level
-      rollups, or one rollup's children. Sorted by display name.
-- [ ] `glowroot_agent_layout(agent_rollup_id)` — transaction types and the
-      permission flags. Embedded reads the layout cached at connect.
-- [ ] `glowroot_count(options)` — one trace-count request per selected type
-      and family; same filters as listing (duration band, name, headline,
-      user, error message, attribute, window); families switched off report 0.
-- [ ] `glowroot_ingest(options) -> run id` — validate, register the run,
-      emit `glowroot:started`, spawn the work, resolve. One run at a time.
-- [ ] `glowroot_cancel(run_id)` — cooperative and idempotent.
-- [ ] `glowroot_runs()` — history from the database, newest first; a run
-      still marked running after a restart is reported as failed.
+**Commands** (names and argument shapes: the contract file). All nine exist in
+`ingest/handlers.rs` and are registered in `lib.rs`:
+- [x] `glowroot_connect`, `glowroot_login`, `glowroot_disconnect` — the session
+      lives in `AppState.glowroot` (`ingest/session.rs`); the latest connect
+      wins, a disconnect cancels everything running on the session.
+- [x] `glowroot_agents`, `glowroot_agent_layout` — an empty agent id means the
+      embedded agent, whose layout is read fresh from the global layout each
+      time (a login changes its permissions).
+- [x] `glowroot_count` — window, agent, type and name only: the endpoint rejects
+      the duration band and the text filters, so the number is an upper bound.
+- [x] `glowroot_ingest`, `glowroot_cancel`, `glowroot_runs` — one run at a time,
+      cancellable, history from the database; a run left "running" by a
+      crash is marked failed.
 
-**Events** (cumulative totals from the single writer, at most about five per
-second; every payload carries the run id): `glowroot:started`, `listing`,
-`listed`, `progress`, `problem`, `finished`. Order per run: started, listing
-repeatedly, listed, progress repeatedly, finished, with problems in
-between. `finished` fires exactly once for every outcome, after the last
-progress event. First 200 problems individually, the rest only counted.
+**Events** — `ingest/events.rs`, emitted by the single writer (`ingest/run.rs`),
+progress coalesced to about five a second; `finished` exactly once.
 
-**Filters.** `headline`, `user`, `errorMessage` and `attribute` in the options
-are optional text filters (text plus a comparator: begins, equals, ends,
-contains, not-contains; strings on the wire, so a serde enum with
-`rename_all = "kebab-case"`), ANDed with each other and with the duration band.
-They map to the headline, user, error-message and attribute parameters and
-their comparator parameters in the points and count requests (see section 3
-of `docs/glowroot-http-api.md`). Send a filter only when it is set. The
-error-message filter goes to the error family only; the slow family is
-listed without it. The attribute filter always has a name and a value. Not
-verified against the source: whether Glowroot accepts an attribute name with
-an empty value, and whether it ignores the error-message filter on slow
-listings. The UI never sends either case.
+**How a run works**, one module each: `listing.rs` splits a window newest half
+first until every page fits (the server keeps the slowest N, so an overflowing
+page lost its fastest traces, not its oldest), `fetch.rs` reads the header and
+only the parts it says exist, `run.rs` fetches with `workers` requests in
+flight and one writer commits batches of up to 100 in a transaction each.
+`client.rs` is the only way to reach the collector: retry with jittered backoff
+on throttling, 502/503/504 and connection errors, cancellation everywhere.
+Every request of a run passes one `pace.rs` pacer: at most `workers` in flight,
+at most `requestsPerSecond` started, listing at most 2 at a time. A 503, a 429
+or Cassandra throttling pauses everyone (honouring `Retry-After`, up to a
+minute) and halves the requests in flight, which grow back by one as requests
+succeed. A 401/403 ends the run as failed; so do 3 traces in a row refused for
+overload, and 25 failures of any kind in a row.
 
-**Listing.** Per selected type and family, ask for points with a limit of
-5000. When the limit is exceeded, split the window in half and recurse; stop
-splitting under one second and report the truncation as a problem. Ignore
-partial points. De-duplicate on agent id plus trace id across families and
-sub-windows, sort by capture time newest first, drop traces already stored
-when asked, then cut to the cap.
+**Storage** — `schema.sql`, `store/glowroot.rs`. Child tables carry a growing
+`trace_key` instead of agent and trace ids, and no keys or indices: DuckDB's
+per-row-group min/max makes `WHERE trace_key = ?` cheap because a trace's rows
+are written together. `options` and the other JSON columns are plain strings,
+see the first open item.
 
-**Fetching.** A semaphore sized to `workers`; per trace: header first, then
-entries, queries and both profiles only when the option is on and the
-header's existence flag says yes. Forward the check-live-traces flag when the
-point carried it. Retry three times with backoff on timeouts and 5xx. A 404
-or expired answer for a part is not a failure: store the header with the
-flag. Resolve truncated query texts once per hash (shared map). Check the
-cancellation token before every request.
-
-**Writing.** One writer thread owns the appenders and is the only emitter.
-Fetch tasks hand finished traces over a channel. Flush about every 500
-traces. On cancel, drain what is already queued, flush, finalise the run as
-cancelled. Re-ingesting a stored trace replaces its rows. A 401/403 mid-run
-(expired session) ends the run as failed with that message.
-
-**Tables** (add to `schema.sql` with `IF NOT EXISTS` and name them in
-`store/tables.rs`, or the CI schema gate fails). Times are UTC ms, durations
-are nanoseconds unless the name says otherwise:
-- [ ] `glowroot_runs` — id, collector URL, agent rollup id, options as JSON,
-      started and finished ms, outcome, total, stored, failed.
-- [ ] `glowroot_traces` — agent id, trace id, run id, collector URL, agent
-      display, transaction type and name, headline, user, start and capture
-      ms, duration, async and partial flags, error message and exception
-      class, main and aux thread stats (cpu, blocked, waited, allocated),
-      entry, query and profile-sample counts with their limit-exceeded flags,
-      the three existence flags, location stack as a JSON list.
-- [ ] `glowroot_trace_attributes` — agent id, trace id, name, value (one row
-      per value).
-- [ ] `glowroot_trace_timers` — agent id, trace id, index, parent index,
-      depth, kind (main, aux, async), name, total, count, extended.
-- [ ] `glowroot_trace_entries` — agent id, trace id, index, parent index,
-      depth, start offset, duration, message, query text hash, prefix,
-      suffix, error message, location stack, detail as JSON.
-- [ ] `glowroot_trace_queries` — agent id, trace id, query type, query text
-      hash, total duration, execution count, total rows (nullable).
-- [ ] `glowroot_query_texts` — hash (unique), full text, truncated flag.
-      Texts the server sent without a hash get one computed locally.
-- [ ] `glowroot_trace_profiles` — agent id, trace id, kind (main, aux),
-      unfiltered sample count, tree as JSON (flattening waits for the trace
-      browser).
-
-**Dependencies to add:** `reqwest` (json, cookies, rustls-tls), `tokio-util`
-(cancellation token). Tauri's async runtime already provides tokio.
+**Open**
+- [ ] DuckDB's JSON extension is not bundled: the embedded engine reports
+      `install_mode = REPOSITORY`, so an `options JSON` column would need a
+      network download on a fresh machine and could stop the app opening a
+      database. The columns are `STRING` for now. Enabling the `duckdb` crate's
+      `json` feature would bundle it and allow real `JSON` columns.
+- [ ] Query texts are fetched one request at a time inside a trace, so the first
+      traces of a run are slow until the text cache warms up.
+- [ ] DuckDB aborts (debug) on a sorted query over a table another connection is
+      updating ("Assertion `min_val <= input`" in its integer compression).
+      `runs()` avoids it by sorting in Rust; the SQL console is still exposed.
+      Untried fix: `SET disabled_optimizers = 'compressed_materialization'` on
+      every pooled connection.
+- [ ] Two `parser::stuckquery` MSSQL tests fail on `main` ("cannot parse integer
+      from empty string"); unrelated to the ingest (Dinesh).
+- [x] CLI: `sps glowroot ingest URL -d DB [--last 8h | --from … --to …] …` with
+      every GUI option as a flag (`--help` lists them), plus `glowroot agents`,
+      `glowroot count` and `glowroot runs`. Ctrl-C cancels cleanly (exit 130).
+- [x] Ingest modes: `points` (CLI default; only `glowroot_points`, 20,893
+      points in 2.3 s on the embedded test collector), `headers` (one request
+      per trace, `details_fetched` false) and `full` (the contract's default,
+      so the GUI is unchanged). `--all` drops the cap. `sps glowroot trace` and
+      `glowroot_fetch_trace` fetch one trace whole (run id 0).
+- [ ] GUI for the above: a points list with a fetch button per row (later).
+- [x] Logs go to an hourly file in `sps logs` (12 kept) and WARN+ to stderr;
+      stdout carries only command output.
+- [x] `sps agents` / `sps agents glowroot`: guides for AI agents (files →
+      tables, how they relate), prose in `src/agents/*.md`, columns filled from
+      `schema.sql`; a test fails when a table has no section.
+- [ ] `tests/glowroot_live.rs` (ignored by default) runs an ingest against a real
+      collector: `SPS_GLOWROOT_URL=http://host:4000 SPS_GLOWROOT_AGENT=agent-id
+      cargo test --test glowroot_live -- --ignored`; `SPS_GLOWROOT_HOURS`,
+      `SPS_GLOWROOT_MAX` and `SPS_GLOWROOT_WORKERS` size it.
 
 ## Frontend (Claude)
 
 - [ ] Trace browser for the ingested Glowroot traces (list, filter, detail
-      with timer and entry trees, per-trace queries) once the backend lands.
+      with timer and entry trees, per-trace queries): the backend has landed.
 - [ ] Nothing else blocking. On request: `user` column in cpumemstats table,
       chart point-click → dump selection, ingest "indexing…" phase
       (see IDEAS.md).

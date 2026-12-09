@@ -92,6 +92,8 @@ export const form = {
 	maxSeconds: persisted("glowroot-max-s", ""),
 	maxTraces: persisted("glowroot-max-traces", 10_000),
 	workers: persisted("glowroot-workers", 8),
+	/** text so it can be cleared; "" = no cap */
+	requestsPerSecond: persisted("glowroot-rps", "20"),
 	entries: persisted("glowroot-entries", true),
 	queries: persisted("glowroot-queries", true),
 	profiles: persisted("glowroot-profiles", true),
@@ -212,6 +214,10 @@ export function buildOptions(): { options: IngestOptions } | { error: string } {
 	if (!Number.isFinite(maxTraces) || maxTraces < 1)
 		return { error: "Max traces must be at least 1" };
 	const workers = Math.min(MAX_WORKERS, Math.max(1, Math.floor(Number(form.workers.value) || 1)));
+	const rateText = String(form.requestsPerSecond.value).trim();
+	const rate = rateText === "" ? null : Number(rateText);
+	if (rate !== null && !(Number.isInteger(rate) && rate >= 1 && rate <= 1000))
+		return { error: "Requests per second must be a whole number from 1 to 1000, or empty for no cap" };
 	const name = form.transactionName.value.trim();
 	const attrName = form.attributeName.value.trim();
 	const attrValue = form.attributeValue.value.trim();
@@ -239,6 +245,7 @@ export function buildOptions(): { options: IngestOptions } | { error: string } {
 			durationMillisHigh: high === null ? null : Math.round(high * 1000),
 			maxTraces,
 			workers,
+			requestsPerSecond: rate,
 			entries: form.entries.value && (perm?.trace ?? true),
 			queries: form.queries.value && (perm?.queries ?? true),
 			profiles: form.profiles.value && (perm?.threadProfile ?? true),

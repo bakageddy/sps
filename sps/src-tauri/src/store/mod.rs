@@ -8,6 +8,7 @@ pub mod note;
 pub mod query;
 pub mod sql;
 pub mod stuckthread;
+pub mod glowroot;
 pub mod tables;
 pub mod threaddump;
 pub mod types;

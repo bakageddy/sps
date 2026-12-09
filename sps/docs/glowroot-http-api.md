@@ -6,9 +6,10 @@ and **Glowroot Central**, so every endpoint below exists in both; the
 differences are how the agent is addressed and how you authenticate.
 
 Stability: `git log v0.14.0..HEAD` over the trace services shows one
-behavioural change (trace-count now honours the same filters as points) and
-performance work only. Paths, parameters and JSON shapes are the same across
-0.14.0 → 0.14.8.
+behavioural change (trace-count now honours the same filters as points; a
+Central 0.14.8-beta.4 does not, see "Verified against a live Central" in
+section 3) and performance work only. Paths, parameters and JSON shapes are
+the same across 0.14.0 → 0.14.8, except where that section says otherwise.
 
 Everything marked **unverified** was not read in full; verify before relying
 on it.
@@ -52,8 +53,9 @@ Discovering agents on central:
 | `GET /backend/child-agent-rollups`     | `top-level-id`, `from`, `to` | children of one top-level rollup              |
 | `GET /backend/agent-rollup`            | `id`                         | display info for one id                       |
 
-Response shape of these three is **unverified** (list of
-`{id, display, …}` objects per the UI's usage).
+Response shape: `top-level-agent-rollups` is verified (see section 3,
+"Verified against a live Central"); the other two are **unverified** (list
+of `{id, display, …}` objects per the UI's usage).
 
 ---
 
@@ -140,8 +142,8 @@ reachable from both.
 | -------------------------------------- | --------------------------- |
 | `GET /backend/transaction/points`      | slow trace points           |
 | `GET /backend/error/points`            | error trace points          |
-| `GET /backend/transaction/trace-count` | plain integer, same filters |
-| `GET /backend/error/trace-count`       | plain integer, same filters |
+| `GET /backend/transaction/trace-count` | plain integer; window, type and name only (see below) |
+| `GET /backend/error/trace-count`       | plain integer; window, type and name only (see below) |
 
 Parameters (all take `agent-rollup-id`):
 
@@ -150,13 +152,13 @@ Parameters (all take `agent-rollup-id`):
 | `transaction-type`                                                | string       | **required**                                                        |
 | `transaction-name`                                                | string       | optional; exact match                                               |
 | `from`, `to`                                                      | ms           | required; `to=0` = now (adds live traces)                           |
-| `duration-millis-low`                                             | double       | default 0                                                           |
+| `duration-millis-low`                                             | double       | **required** (send 0 for none); trace-count rejects it              |
 | `duration-millis-high`                                            | double       | optional                                                            |
 | `headline`, `headline-comparator`                                 | string, enum | comparator ∈ `begins`, `equals`, `ends`, `contains`, `not-contains` |
 | `error-message`, `error-message-comparator`                       | string, enum | error family only in practice                                       |
 | `user`, `user-comparator`                                         | string, enum |                                                                     |
 | `attribute-name`, `attribute-value`, `attribute-value-comparator` |              | trace attributes (see `traceAttributeNames`)                        |
-| `limit`                                                           | int          | **max points returned; `0` = unlimited** (only trace-count uses 0)  |
+| `limit`                                                           | int          | **max points returned, the slowest N**; must be ≥ 1; trace-count rejects it |
 
 Response:
 
@@ -187,6 +189,33 @@ over two days, bisect: request with a limit; if `limitExceeded`, split
 re-sorting and de-duplicating by `(agentId, traceId)` across sub-windows is
 safe (a trace appears in one window by its capture time). Combine with
 `duration-millis-low` if you only want traces above a threshold.
+
+### Verified against a live Central (2026-12-07)
+
+Probed with `curl` against a Central 0.14.8-beta.4 whose agents run 0.14.0,
+on the slow family (the error family was not probed). Where this contradicts
+the source reading above, this section wins.
+
+- **trace-count takes only** `agent-rollup-id`, `transaction-type`,
+  `transaction-name`, `from` and `to`. Any other parameter (`limit`,
+  `duration-millis-low`, `duration-millis-high`, headline, user,
+  error-message, attribute) is a 500 `Unexpected attribute: <camelCaseName>`.
+  The source at `v0.14.8` honours the filters, so a newer Central may. Send
+  only the five parameters above, which every version accepts. The count
+  therefore ignores the duration band and the filters.
+- **points requires `duration-millis-low`** (send 0 for none). Omitting it is
+  a 500 `required attributes are not set [durationMillisLow]`.
+  `duration-millis-high`, headline, user, error-message, the attribute
+  triple and `transaction-name` are accepted.
+- **points `limit` keeps the slowest N traces** and lists them by capture
+  time (observed: `limit=3` on 4851 traces returned the three slowest), so
+  `limitExceeded` means the fastest were dropped, not the oldest. `limit=0`
+  returns no points and `limitExceeded: true`; never send it.
+- **Errors** are HTTP 500 with a JSON body `{ "message": "java.lang.X: …",
+  "stackTrace": "…" }`; `message` starts with the exception class.
+- **Agents**: `top-level-agent-rollups` returns `[{ "id", "display",
+  "disabled" }]`. There is no rollup or has-children flag, so a rollup is an
+  id ending in `::`.
 
 ---
 

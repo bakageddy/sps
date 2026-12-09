@@ -106,7 +106,10 @@
 						<td class="filt" title={describeFilters(r.options).join("\n")}>
 							{describeFilters(r.options).join(" · ") || "—"}
 						</td>
-						<td><span class="outcome {r.outcome}">{r.outcome}</span></td>
+						<td>
+							<span class="outcome {r.outcome}">{r.outcome}</span>
+							{#if r.message}<span class="why" title={r.message}>{r.message}</span>{/if}
+						</td>
 						<td class="n mono">{num.format(r.stored)}<span class="dim"> / {num.format(r.total)}</span></td>
 						<td class="n mono" class:bad={r.failed > 0}>{num.format(r.failed)}</td>
 						<td class="n mono">{r.finishedAt === null ? "—" : formatDuration(r.finishedAt - r.startedAt)}</td>
@@ -189,5 +192,15 @@
 	}
 	.outcome.running {
 		color: var(--accent);
+	}
+	/* why a run failed: one line, the whole text on hover */
+	.why {
+		display: block;
+		max-width: 28ch;
+		overflow: hidden;
+		text-overflow: ellipsis;
+		white-space: nowrap;
+		font-size: 11px;
+		color: var(--fg-muted);
 	}
 </style>

@@ -1,4 +1,14 @@
-pub mod types;
+pub mod cancel;
+pub mod cli;
+pub mod client;
 pub mod error;
-pub mod handlers;
+pub mod events;
+pub mod fetch;
 pub mod glowroot;
+pub mod handlers;
+pub mod listing;
+pub mod pace;
+pub mod run;
+pub mod session;
+pub mod trace;
+pub mod types;

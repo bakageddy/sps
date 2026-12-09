@@ -22,14 +22,11 @@
 		return [...new Set(form.types.value.flatMap((t) => all[t] ?? []))].toSorted();
 	});
 
-	// a count taken under other filters would mislead: forget it on any change
+	// a count depends on the families and the transaction name (types, window and
+	// agent clear it elsewhere); the duration band and text filters never reach
+	// the count endpoint, so editing them keeps it
 	$effect(() => {
-		void [
-			form.slow.value, form.error.value, form.minSeconds.value, form.maxSeconds.value,
-			form.transactionName.value, form.headline.value, form.headlineCmp.value,
-			form.user.value, form.userCmp.value, form.errorMessage.value, form.errorMessageCmp.value,
-			form.attributeName.value, form.attributeValue.value, form.attributeCmp.value,
-		];
+		void [form.slow.value, form.error.value, form.transactionName.value];
 		untrack(() => (session.counts = null));
 	});
 
@@ -140,6 +137,12 @@
 			<input type="range" min="1" max={MAX_WORKERS} bind:value={form.workers.value} />
 			<span class="note">one connection each; Central is easier on itself at 4–8</span>
 		</div>
+
+		<label class="field">
+			<span class="label">Requests per second</span>
+			<input class="mono" type="number" min="1" max="1000" placeholder="no cap" bind:value={form.requestsPerSecond.value} />
+			<span class="note">a ceiling for the whole run; a busy collector slows it further</span>
+		</label>
 
 		<div class="field wide">
 			<span class="label">Fetch besides the header</span>

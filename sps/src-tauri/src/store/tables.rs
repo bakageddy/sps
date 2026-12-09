@@ -22,6 +22,15 @@ pub enum Tables {
     ThreaddumpTraces,
     FragmentationRatio,
     HealthMeter,
+    GlowrootRuns,
+    GlowrootTraces,
+    GlowrootTraceAttributes,
+    GlowrootTraceTimers,
+    GlowrootTraceEntries,
+    GlowrootTraceQueries,
+    GlowrootQueryTexts,
+    GlowrootTraceProfiles,
+    GlowrootPoints,
 }
 
 impl Tables {
@@ -48,6 +57,15 @@ impl Tables {
             Self::RunningQuerySPWho2 => "runningquery_mssql_spwho2",
             Self::FragmentationRatio => "fragmentationratio",
             Self::HealthMeter => "healthmeter",
+            Self::GlowrootRuns => "glowroot_runs",
+            Self::GlowrootTraces => "glowroot_traces",
+            Self::GlowrootPoints => "glowroot_points",
+            Self::GlowrootTraceAttributes => "glowroot_trace_attributes",
+            Self::GlowrootTraceTimers => "glowroot_trace_timers",
+            Self::GlowrootTraceEntries => "glowroot_trace_entries",
+            Self::GlowrootTraceQueries => "glowroot_trace_queries",
+            Self::GlowrootQueryTexts => "glowroot_query_texts",
+            Self::GlowrootTraceProfiles => "glowroot_trace_profiles",
         }
     }
 }
