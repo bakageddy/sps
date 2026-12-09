@@ -17,11 +17,14 @@ sps --help
 # Usage: sps [COMMAND]
 
 # Commands:
-# parse   Parses the performance logs in `path` and persists it to --database
-# launch  Launches the GUI with the --database
-# query   Executes a `query` against --database and serializes result to `stdout` as json
-# schema  Prints the schema of the `database` to `stdout` in json
-# help    Print this message or the help of the given subcommand(s)
+# parse     Parses the performance logs in `path` and persists it to --database
+# launch    Launches the GUI with the --database
+# query     Executes a `query` against --database and serializes result to `stdout` as json
+# schema    Prints the schema of the `database` to `stdout` in json
+# logs      Prints the folder sps writes its logs to
+# agents    Prints a guide for AI agents: which bundle file fills which table, and how they relate
+# glowroot  Pulls traces from a Glowroot collector (embedded or Central)
+# help      Print this message or the help of the given subcommand(s)
 
 # Options:
 #  -h, --help  Print help
@@ -51,7 +54,38 @@ sps query "SELECT * FROM threaddump" -d foo.db --limit 10 --offset 10
 sps launch 
 # Launches the GUI with the results from the db
 sps launch -d foo.db 
+
+# Prints a guide for AI agents on the bundle's tables, and on the Glowroot tables
+sps agents
+sps agents glowroot
+
+# Prints the folder sps writes its logs to
+sps logs
 ```
+
+## Glowroot traces
+
+```bash
+# Counts the slow and error traces per transaction type in the last 8 hours
+sps glowroot count http://localhost:4000 --last 8h
+
+# On Central: lists the agents and rollups to pass as --agent
+sps glowroot agents http://central:4000 --user admin --last 8h
+
+# Lists the trace points of the last 8 hours into traces.db (fast, one request per window)
+sps glowroot ingest http://localhost:4000 -d traces.db --last 8h
+
+# Fetches the headers (headline, user, thread statistics) of the listed traces, or everything with --mode full
+sps glowroot ingest http://localhost:4000 -d traces.db --last 8h --mode headers
+
+# Fetches one trace with its timers, entries, queries and profiles, e.g. a slow one from glowroot_points
+sps glowroot trace http://localhost:4000 <trace-id> -d traces.db
+
+# Prints the ingest runs recorded in traces.db
+sps glowroot runs -d traces.db
+```
+
+The password for `--user` is read from `SPS_GLOWROOT_PASSWORD` or, with `--password-stdin`, from `stdin`. `sps glowroot ingest --help` lists the remaining options (duration band, filters, `--max-traces`/`--all`, workers and rate).
 
 # Installation
 
@@ -62,8 +96,8 @@ sps launch -d foo.db
 
 ```bash
 # For Example
-curl -OL https://github.com/bakageddy/sps/releases/download/v2026.10.16/sps_2026.10.16_amd64_ubuntu-24.04.deb
-sudo apt install ./sps_2026.10.16_amd64_ubuntu-24.04.deb
+curl -OL https://github.com/bakageddy/sps/releases/download/v2026.12.10/sps_2026.12.10_amd64_ubuntu-24.04.deb
+sudo apt install ./sps_2026.12.10_amd64_ubuntu-24.04.deb
 ```
 
 3. Open the Application from desktop or Launch it from command line with
@@ -79,7 +113,7 @@ sps
 1. Download the .dmg file by copying the link from [releases](https://github.com/bakageddy/sps/releases) and executing:
 
 ```bash
-curl -OL https://github.com/bakageddy/sps/releases/download/v2026.10.16/sps_2026.10.16_aarch64.dmg
+curl -OL https://github.com/bakageddy/sps/releases/download/v2026.12.10/sps_2026.12.10_aarch64.dmg
 ```
 
 2. Install either by using `open` in a terminal or with `finder`.
