@@ -30,6 +30,7 @@ import {
 	type Collector,
 	type Comparator,
 	type TextFilter,
+	type IngestMode,
 	type IngestOptions,
 	type TraceCount,
 } from "$lib/api/glowroot";
@@ -98,6 +99,10 @@ export const form = {
 	queries: persisted("glowroot-queries", true),
 	profiles: persisted("glowroot-profiles", true),
 	skipExisting: persisted("glowroot-skip-existing", true),
+	/** points: list only; headers: + one request per trace; full: everything */
+	mode: persisted<IngestMode>("glowroot-mode", "points"),
+	/** list every trace in the window instead of the newest maxTraces */
+	all: persisted("glowroot-all", false),
 	agentId: persisted("glowroot-agent", ""),
 };
 
@@ -210,7 +215,10 @@ export function buildOptions(): { options: IngestOptions } | { error: string } {
 	if (form.types.value.length === 0) return { error: "Pick at least one transaction type" };
 	if (!form.slow.value && !form.error.value)
 		return { error: "Pick slow traces, error traces, or both" };
-	const maxTraces = Math.floor(Number(form.maxTraces.value));
+	// "all" is the largest count a JS number carries exactly; the backend reads a u64
+	const maxTraces = form.all.value
+		? Number.MAX_SAFE_INTEGER
+		: Math.floor(Number(form.maxTraces.value));
 	if (!Number.isFinite(maxTraces) || maxTraces < 1)
 		return { error: "Max traces must be at least 1" };
 	const workers = Math.min(MAX_WORKERS, Math.max(1, Math.floor(Number(form.workers.value) || 1)));
@@ -250,6 +258,7 @@ export function buildOptions(): { options: IngestOptions } | { error: string } {
 			queries: form.queries.value && (perm?.queries ?? true),
 			profiles: form.profiles.value && (perm?.threadProfile ?? true),
 			skipExisting: form.skipExisting.value,
+			mode: form.mode.value,
 		},
 	};
 }

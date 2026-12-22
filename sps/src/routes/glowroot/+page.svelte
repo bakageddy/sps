@@ -13,7 +13,16 @@
 	import TraceCount from "$lib/components/glowroot/TraceCount.svelte";
 	import IngestProgress from "$lib/components/glowroot/IngestProgress.svelte";
 	import RunHistory from "$lib/components/glowroot/RunHistory.svelte";
-	import { filterCount, form, ready, session } from "$lib/glowroot.svelte";
+	import TracesView from "$lib/components/glowroot/TracesView.svelte";
+	import { filterCount, form, ready, running, session } from "$lib/glowroot.svelte";
+	import { prefs } from "$lib/glowroot-traces.svelte";
+	import type { IngestMode } from "$lib/api/glowroot";
+
+	const MODES: { id: IngestMode; label: string; note: string }[] = [
+		{ id: "points", label: "Points", note: "only the chart's dots: no request per trace, a long window lists in seconds" },
+		{ id: "headers", label: "Headers", note: "one request per trace: names, users and errors, so the transaction list fills" },
+		{ id: "full", label: "Full", note: "everything: entries, queries and profiles; many requests per trace" },
+	];
 
 	const central = $derived(session.collector?.central === true);
 	const connected = $derived(ready());
@@ -32,15 +41,39 @@
 		if (lo !== "" || hi !== "") parts.push(`${lo || "0"}s – ${hi === "" ? "∞" : `${hi}s`}`);
 		const nf = filterCount();
 		if (nf > 0) parts.push(`${nf} filter${nf === 1 ? "" : "s"}`);
-		parts.push(`≤ ${num.format(Number(form.maxTraces.value) || 0)} traces`);
+		parts.push(form.all.value ? "all traces" : `≤ ${num.format(Number(form.maxTraces.value) || 0)} traces`);
 		parts.push(`${form.workers.value} workers`);
 		return parts.join(" · ");
 	});
 </script>
 
+<div class="tabs" role="tablist" aria-label="Glowroot">
+	<span class="brand">Glowroot</span>
+	<button
+		type="button"
+		role="tab"
+		aria-selected={prefs.tab.value === "ingest"}
+		class:on={prefs.tab.value === "ingest"}
+		onclick={() => (prefs.tab.value = "ingest")}
+	>
+		Ingest{#if running()}<span class="live" aria-label="running"></span>{/if}
+	</button>
+	<button
+		type="button"
+		role="tab"
+		aria-selected={prefs.tab.value === "traces"}
+		class:on={prefs.tab.value === "traces"}
+		onclick={() => (prefs.tab.value = "traces")}
+	>
+		Traces
+	</button>
+</div>
+
+{#if prefs.tab.value === "traces"}
+	<div class="traces-tab"><TracesView /></div>
+{:else}
 <div class="scroll">
 	<div class="page">
-		<h1>Glowroot</h1>
 		<p class="lede">
 			Pull Web and Schedule transaction traces from an embedded agent or Glowroot Central into the
 			open database. Plain HTTP; nothing is sent anywhere but your collector.
@@ -77,6 +110,21 @@
 
 			<section>
 				<h2>Run</h2>
+				<div class="modes" role="radiogroup" aria-label="How much of each trace to fetch">
+					{#each MODES as m (m.id)}
+						<button
+							type="button"
+							role="radio"
+							aria-checked={form.mode.value === m.id}
+							class:on={form.mode.value === m.id}
+							onclick={() => (form.mode.value = m.id)}
+							disabled={running()}
+						>
+							{m.label}
+						</button>
+					{/each}
+					<span class="mode-note">{MODES.find((m) => m.id === form.mode.value)?.note}</span>
+				</div>
 				<div class="count"><TraceCount /></div>
 				<IngestProgress />
 			</section>
@@ -88,24 +136,91 @@
 		<RunHistory />
 	</div>
 </div>
+{/if}
 
 <style>
-	.scroll {
+	.tabs {
+		display: flex;
+		align-items: center;
+		gap: 4px;
+		height: 44px;
+		padding: 0 20px;
+		border-bottom: 1px solid var(--hairline);
+	}
+	.brand {
+		margin-right: 14px;
+		font-size: 13px;
+		font-weight: 700;
+		text-transform: uppercase;
+		letter-spacing: 0.07em;
+		color: var(--accent);
+	}
+	.tabs button {
+		position: relative;
+		display: inline-flex;
+		align-items: center;
+		gap: 6px;
 		height: 100%;
+		padding: 0 14px;
+		background: none;
+		border-radius: 0;
+		border-bottom: 2px solid transparent;
+		font-size: 12px;
+		color: var(--fg-muted);
+	}
+	.tabs button:hover {
+		color: var(--fg-strong);
+	}
+	.tabs button.on {
+		color: var(--fg-strong);
+		border-bottom-color: var(--accent);
+	}
+	.live {
+		width: 6px;
+		height: 6px;
+		border-radius: 50%;
+		background: var(--green);
+	}
+	/* the Traces tab scrolls as a page, like Glowroot's */
+	.traces-tab {
+		height: calc(100% - 44px);
 		overflow-y: auto;
+	}
+	.scroll {
+		height: calc(100% - 44px);
+		overflow-y: auto;
+	}
+	.modes {
+		display: flex;
+		align-items: center;
+		flex-wrap: wrap;
+		gap: 4px;
+		margin-bottom: 14px;
+	}
+	.modes button {
+		padding: 5px 14px;
+		font-size: 12px;
+		background: var(--bg-hard);
+		color: var(--fg-muted);
+	}
+	.modes button.on {
+		background: var(--accent);
+		color: var(--bg);
+		font-weight: 700;
+	}
+	.modes button:disabled {
+		opacity: 0.5;
+		cursor: default;
+	}
+	.mode-note {
+		margin-left: 10px;
+		font-size: 11px;
+		color: var(--fg-muted);
 	}
 	.page {
 		max-width: 820px;
 		margin: 0 auto;
 		padding: 32px 24px 56px;
-	}
-	h1 {
-		margin: 0 0 6px;
-		font-size: 15px;
-		font-weight: 700;
-		text-transform: uppercase;
-		letter-spacing: 0.07em;
-		color: var(--accent);
 	}
 	.lede {
 		margin: 0 0 8px;

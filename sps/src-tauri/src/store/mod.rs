@@ -3,12 +3,13 @@ pub mod cpumemstats;
 pub mod cpumonitoring;
 pub mod error;
 pub mod fragmentation_ratio;
+pub mod glowroot;
+pub mod glowroot_view;
 pub mod healthmeter;
 pub mod note;
 pub mod query;
 pub mod sql;
 pub mod stuckthread;
-pub mod glowroot;
 pub mod tables;
 pub mod threaddump;
 pub mod types;
@@ -20,6 +21,7 @@ use r2d2::{Pool, PooledConnection};
 
 use crate::{
     parser::{
+        access::AccessLog,
         connectiondump::{ConnectionDumpEntry, Signal, Stats, TraceDump},
         cpumemstats::StatTable,
         cpumonitoring::CPUMonitoring,
@@ -58,11 +60,18 @@ impl Store {
         };
 
         let schema = include_str!("../../schema.sql");
-        let pool = Pool::builder().max_size(12).build(mgr)?;
+        let pool = Pool::builder().max_size(32).build(mgr)?;
         let cnx = pool.get()?;
         cnx.execute_batch(schema)?;
 
         Ok(Self(pool))
+    }
+
+    pub fn checkpoint(&self) -> Result<(), store::error::Error> {
+        let cnx = self.0.get()?;
+        let query = "CHECKPOINT;";
+        cnx.execute_batch(query)?;
+        Ok(())
     }
 
     pub fn persist<P>(&self, path: P) -> Result<(), store::error::Error>
@@ -121,6 +130,7 @@ pub fn flush_results(store: Store) -> Result<(), store::error::Error> {
     let mut runningquery_spwho2 =
         cnx.appender_to_db(Tables::RunningQuerySPWho2.as_str(), "main")?;
     let mut healthmeter = cnx.appender_to_db(Tables::HealthMeter.as_str(), "main")?;
+    let mut accesslogs = cnx.appender_to_db(Tables::AccessLogs.as_str(), "main")?;
 
     cpumonitoring.flush()?;
     cpumonitoring_traces.flush()?;
@@ -142,6 +152,7 @@ pub fn flush_results(store: Store) -> Result<(), store::error::Error> {
     threads.flush()?;
     thread_traces.flush()?;
     healthmeter.flush()?;
+    accesslogs.flush()?;
     Ok(())
 }
 
@@ -613,5 +624,29 @@ pub fn append_threaddump<'a>(
         }
     }
 
+    Ok(())
+}
+
+pub fn append_accesslogs<'a>(
+    cnx: &Connection,
+    logs: impl Iterator<Item = AccessLog<'a>>,
+) -> Result<(), store::error::Error> {
+    let mut appender = cnx.appender_to_db(Tables::AccessLogs.as_str(), "main")?;
+    appender.append_rows(logs.map(|e| {
+        (
+            e.timestamp,
+            e.user,
+            e.span_ms,
+            e.method,
+            e.encoding,
+            e.status_code,
+            e.uri,
+            e.client_ip,
+            e.server_ip,
+            e.sent_bytes,
+            e.query_params,
+            e.headers,
+        )
+    }))?;
     Ok(())
 }

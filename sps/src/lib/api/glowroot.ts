@@ -342,3 +342,297 @@ export function glowrootRuns(): Promise<IngestRun[]> {
 export function glowrootFetchTrace(agentId: string, traceId: string): Promise<SingleTrace> {
 	return invoke("glowroot_fetch_trace", { agentId, traceId });
 }
+
+// ── trace view ───────────────────────────────────────────────────────────
+// These read what runs stored, so they work with no collector connected.
+// A trace stored more than once is read from its newest copy; a point and a
+// stored trace with the same agent and trace id are one trace.
+
+/** One agent and transaction type the database has traces or points for. */
+export interface Facet {
+	agentId: string;
+	/** the agent's display name, when a stored trace carried one */
+	agentDisplay: string | null;
+	transactionType: string;
+	/** capture time of the oldest and newest, ms epoch */
+	first: number;
+	last: number;
+	/** traces and points, each trace counted once */
+	count: number;
+}
+
+/** Which traces a view reads. */
+export interface TraceScope {
+	/** null = every agent */
+	agentId: string | null;
+	transactionType: string;
+	/** inclusive capture-time bounds, ms epoch */
+	from: number;
+	to: number;
+}
+
+/** One transaction name's stored traces in the scope. */
+export interface NameSummary {
+	name: string;
+	count: number;
+	totalNanos: number;
+	maxNanos: number;
+	/** how many of them ended in an error */
+	errorCount: number;
+}
+
+export interface Transactions {
+	/** every name with a stored trace in the scope, largest total first
+	 *  (equal totals by name); never capped */
+	names: NameSummary[];
+	/** points in the scope with no stored trace: their name is unknown until
+	 *  the trace's header is fetched */
+	unnamed: number;
+}
+
+export interface ScatterFilter {
+	/** only traces stored under this name */
+	name: string | null;
+	/** only points with no stored trace */
+	unnamed: boolean;
+	/** duration band, inclusive; null = open */
+	minNanos: number | null;
+	maxNanos: number | null;
+	/** include traces without an error / with one */
+	slow: boolean;
+	error: boolean;
+	/** on the stored headline / user, case-insensitive; a point with no
+	 *  stored trace has neither, so it never matches a set filter */
+	headline: TextFilter | null;
+	user: TextFilter | null;
+	/** keep only the slowest this many (still returned in time order);
+	 *  null = every one */
+	limit: number | null;
+}
+
+/** how much of a trace the database holds */
+export type Stored = "point" | "header" | "full";
+
+export interface ScatterPoint {
+	agentId: string;
+	traceId: string;
+	captureTime: number;
+	durationNanos: number;
+	error: boolean;
+	stored: Stored;
+}
+
+/** -1 = Glowroot could not measure it; null = not reported */
+export interface ThreadStats {
+	cpuNanos: number | null;
+	blockedNanos: number | null;
+	waitedNanos: number | null;
+	allocatedBytes: number | null;
+}
+
+/** The trace row. JSON-holding columns arrive parsed (null when absent). */
+export interface TraceHeader {
+	/** sps's own key of this stored copy; pass it to glowrootTraceProfile */
+	traceKey: number;
+	/** 0 = fetched on its own */
+	runId: number;
+	agentId: string;
+	traceId: string;
+	agentDisplay: string | null;
+	transactionType: string;
+	transactionName: string;
+	headline: string;
+	user: string | null;
+	startTime: number;
+	captureTime: number;
+	durationNanos: number;
+	/** captured while still running */
+	partial: boolean;
+	isAsync: boolean;
+	errorMessage: string | null;
+	/** Glowroot's exception object: className, message, stackTraceElements,
+	 *  framesInCommonWithEnclosing, cause (same shape) */
+	errorException: GlowrootException | null;
+	mainThread: ThreadStats;
+	auxThread: ThreadStats;
+	entryCount: number;
+	entryLimitExceeded: boolean;
+	queryCount: number;
+	queryLimitExceeded: boolean;
+	mainProfileSamples: number;
+	mainProfileLimitExceeded: boolean;
+	auxProfileSamples: number;
+	auxProfileLimitExceeded: boolean;
+	/** "yes" | "no" | "expired" */
+	entriesExistence: string;
+	queriesExistence: string;
+	profileExistence: string;
+	/** stack frames where the trace was captured, when Glowroot sent them */
+	locationStack: string[] | null;
+	/** Glowroot's detail map: name → value or nested map */
+	detail: Record<string, unknown> | null;
+	/** false = only the header is stored (headers mode): entries, queries and
+	 *  profiles were never asked for */
+	detailsFetched: boolean;
+}
+
+export interface GlowrootException {
+	className?: string;
+	message?: string;
+	stackTraceElements?: string[];
+	framesInCommonWithEnclosing?: number;
+	cause?: GlowrootException;
+}
+
+export interface TimerRow {
+	/** "main" | "aux" | "async" */
+	kind: string;
+	/** pre-order position within its kind */
+	idx: number;
+	parentIdx: number | null;
+	depth: number;
+	name: string;
+	totalNanos: number;
+	count: number;
+	extended: boolean;
+}
+
+/** An entry is either a message or a query (prefix + text + suffix). */
+export interface EntryRow {
+	/** pre-order position; children follow their parent, one depth deeper */
+	idx: number;
+	parentIdx: number | null;
+	depth: number;
+	startOffsetNanos: number;
+	durationNanos: number;
+	message: string | null;
+	/** key into TraceDetail.texts */
+	textKey: string | null;
+	prefix: string | null;
+	suffix: string | null;
+	errorMessage: string | null;
+	errorException: GlowrootException | null;
+	locationStack: string[] | null;
+	detail: Record<string, unknown> | null;
+}
+
+export interface QueryRow {
+	/** e.g. "SQL" */
+	queryType: string;
+	textKey: string | null;
+	totalNanos: number;
+	executionCount: number;
+	/** null when not known */
+	totalRows: number | null;
+}
+
+export interface QueryText {
+	text: string;
+	/** only its beginning and end are known */
+	truncated: boolean;
+}
+
+export interface TraceDetail {
+	header: TraceHeader;
+	/** sorted by name; a name with several values appears once per value */
+	attributes: { name: string; value: string }[];
+	/** main, then aux, then async, each in pre-order */
+	timers: TimerRow[];
+	/** in the order they happened (pre-order) */
+	entries: EntryRow[];
+	/** largest total time first */
+	queries: QueryRow[];
+	/** the text of every query entries and queries refer to, by key */
+	texts: Record<string, QueryText>;
+}
+
+/** One profile node, in pre-order: its children follow it, one deeper. */
+export interface ProfileRow {
+	depth: number;
+	/** the stack frame, e.g. "java.lang.Thread.run(Thread.java:748)" */
+	frame: string;
+	samples: number;
+	/** thread state of the samples that ended here, e.g. "RUNNABLE" */
+	leafState: string | null;
+	/** samples Glowroot cut from below this node */
+	ellipsed: number | null;
+}
+
+export interface ProfileTree {
+	/** the root nodes' samples added up */
+	sampleCount: number;
+	rows: ProfileRow[];
+}
+
+/**
+ * Every agent and transaction type with stored traces or points, sorted by
+ * agent then type.
+ *
+ * ```rust
+ * #[tauri::command]
+ * async fn glowroot_facets(state: ...) -> Result<Vec<Facet>, String>
+ * ```
+ */
+export function glowrootFacets(): Promise<Facet[]> {
+	return invoke("glowroot_facets");
+}
+
+/**
+ * The transaction list: every name with a stored trace in the scope, and how
+ * many points have no stored trace yet.
+ *
+ * ```rust
+ * #[tauri::command]
+ * async fn glowroot_transactions(scope: TraceScope, state: ...)
+ *     -> Result<Transactions, String>
+ * ```
+ */
+export function glowrootTransactions(scope: TraceScope): Promise<Transactions> {
+	return invoke("glowroot_transactions", { scope });
+}
+
+/**
+ * Every trace and point in the scope that passes the filter, oldest first,
+ * uncapped. A stored trace's own duration and error win over its point's.
+ *
+ * ```rust
+ * #[tauri::command]
+ * async fn glowroot_scatter(scope: TraceScope, filter: ScatterFilter, state: ...)
+ *     -> Result<Vec<ScatterPoint>, String>
+ * ```
+ */
+export function glowrootScatter(scope: TraceScope, filter: ScatterFilter): Promise<ScatterPoint[]> {
+	return invoke("glowroot_scatter", { scope, filter });
+}
+
+/**
+ * A stored trace with its attributes, timers, entries, queries and their
+ * texts; null when only its point (or nothing) is stored.
+ *
+ * ```rust
+ * #[tauri::command]
+ * async fn glowroot_trace_detail(agent_id: String, trace_id: String, state: ...)
+ *     -> Result<Option<TraceDetail>, String>
+ * ```
+ */
+export function glowrootTraceDetail(agentId: string, traceId: string): Promise<TraceDetail | null> {
+	return invoke("glowroot_trace_detail", { agentId, traceId });
+}
+
+/**
+ * One stored thread profile flattened, read from its text in the backend so
+ * a tree of any depth arrives as rows. null when that profile is not stored.
+ *
+ * ```rust
+ * #[tauri::command]
+ * async fn glowroot_trace_profile(trace_key: u64, kind: String, state: ...)
+ *     -> Result<Option<ProfileTree>, String>
+ * ```
+ * REQUIREMENTS: kind is "main" or "aux", anything else is Err.
+ */
+export function glowrootTraceProfile(
+	traceKey: number,
+	kind: "main" | "aux",
+): Promise<ProfileTree | null> {
+	return invoke("glowroot_trace_profile", { traceKey, kind });
+}

@@ -17,6 +17,7 @@ pub struct LogFiles {
     pub connectiondump: Vec<PathBuf>,
     pub threaddump: Vec<PathBuf>,
     pub fragmentation_ratio: Vec<PathBuf>,
+    pub accesslogs: Vec<PathBuf>,
 }
 
 #[derive(Debug, thiserror::Error)]

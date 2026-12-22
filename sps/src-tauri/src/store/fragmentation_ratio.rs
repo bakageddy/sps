@@ -96,7 +96,8 @@ pub fn get_fragmentation_flagged(
     min_pages: u64,
     min_ratio: f32,
 ) -> Result<Vec<FragFlag>, Error> {
-    let query = format!(r"
+    let query = format!(
+        r"
         SELECT
             schema,
             table_name,
@@ -111,7 +112,9 @@ pub fn get_fragmentation_flagged(
         FROM {}
         GROUP BY schema, table_name, index_name
         ORDER BY timestamp
-    ", Tables::FragmentationRatio);
+    ",
+        Tables::FragmentationRatio
+    );
     let mut stmt = cnx.prepare_cached(&query)?;
     stmt.query_and_then((min_pages, min_ratio), |row| {
         Ok(FragFlag {
@@ -124,7 +127,8 @@ pub fn get_fragmentation_flagged(
             last_flagged: row.get(6)?,
             latest_ratio: row.get(7)?,
             latest_pages: row.get(8)?,
-            max_ratio: row.get(9)?
+            max_ratio: row.get(9)?,
         })
-    })?.collect()
+    })?
+    .collect()
 }

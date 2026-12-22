@@ -4,6 +4,13 @@ USE main;
 SET
   preserve_insertion_order = false;
 
+-- compressed_materialization trips an internal assertion (StringCompress)
+-- when a read plans against string-column statistics that a concurrent
+-- append has made stale, e.g. the Traces tab reading during an ingest.
+-- GLOBAL: this batch runs on one pooled connection, the rest must see it too.
+SET GLOBAL
+  disabled_optimizers = 'compressed_materialization';
+
 CREATE
 OR REPLACE TYPE main.cpumonitoring_thread_state AS ENUM (
   'RUNNABLE',
@@ -466,3 +473,36 @@ CREATE TABLE IF NOT EXISTS main.glowroot_trace_profiles (
   sample_count UBIGINT NOT NULL,
   tree STRING NOT NULL,
 );
+
+CREATE
+OR REPLACE TYPE main.text_encoding AS ENUM ('UTF-8', 'UTF-16', 'UTF-32', 'ASCII');
+
+CREATE
+OR REPLACE TYPE main.http_method AS ENUM (
+  'GET',
+  'QUERY',
+  'HEAD',
+  'CONNECT',
+  'OPTIONS',
+  'POST',
+  'DELETE',
+  'PATCH',
+  'PUT',
+  'TRACE'
+);
+
+CREATE TABLE IF NOT EXISTS main.accesslogs (
+  timestamp UBIGINT NOT NULL,
+  user UBIGINT NULL,
+  span_ms UBIGINT NOT NULL,
+  method main.http_method NOT NULL,
+  encoding main.text_encoding NOT NULL,
+  status_code USMALLINT NOT NULL,
+  uri STRING NOT NULL,
+  client_ip UINTEGER NOT NULL,
+  server_ip UINTEGER NOT NULL,
+  sent_bytes UINTEGER NULL,
+  query_params STRING NULL,
+  headers STRING NULL,
+);
+

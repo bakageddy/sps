@@ -32,6 +32,8 @@
 
 	const layout = $derived(session.layout);
 	const perm = $derived(layout?.permissions);
+	/** the parts below the header are only fetched in full mode */
+	const notFull = $derived(form.mode.value !== "full");
 
 	function toggleType(t: string) {
 		form.types.value = form.types.value.includes(t)
@@ -126,11 +128,22 @@
 			{/if}
 		</div>
 
-		<label class="field">
+		<div class="field">
 			<span class="label">Max traces</span>
-			<input class="mono" type="number" min="1" step="1000" bind:value={form.maxTraces.value} />
-			<span class="note">newest first when it bites</span>
-		</label>
+			<input
+				class="mono"
+				type="number"
+				min="1"
+				step="1000"
+				bind:value={form.maxTraces.value}
+				disabled={form.all.value}
+				aria-label="Max traces"
+			/>
+			<label class="check small">
+				<input type="checkbox" bind:checked={form.all.value} /> all traces in the window
+			</label>
+			<span class="note">{form.all.value ? "no cap: a long window can be slow outside points mode" : "newest first when it bites"}</span>
+		</div>
 
 		<div class="field">
 			<span class="label">Workers <span class="mono">{form.workers.value}</span></span>
@@ -145,16 +158,16 @@
 		</label>
 
 		<div class="field wide">
-			<span class="label">Fetch besides the header</span>
+			<span class="label">Fetch besides the header <span class="muted">(full mode)</span></span>
 			<div class="checks">
 				<label class="check">
-					<input type="checkbox" bind:checked={form.entries.value} disabled={perm ? !perm.trace : false} /> entries
+					<input type="checkbox" bind:checked={form.entries.value} disabled={notFull || (perm ? !perm.trace : false)} /> entries
 				</label>
 				<label class="check">
-					<input type="checkbox" bind:checked={form.queries.value} disabled={perm ? !perm.queries : false} /> queries
+					<input type="checkbox" bind:checked={form.queries.value} disabled={notFull || (perm ? !perm.queries : false)} /> queries
 				</label>
 				<label class="check">
-					<input type="checkbox" bind:checked={form.profiles.value} disabled={perm ? !perm.threadProfile : false} /> profiles
+					<input type="checkbox" bind:checked={form.profiles.value} disabled={notFull || (perm ? !perm.threadProfile : false)} /> profiles
 				</label>
 				<label class="check" title="drop traces already stored for this agent before the cap applies">
 					<input type="checkbox" bind:checked={form.skipExisting.value} /> skip traces already stored
@@ -245,6 +258,14 @@
 	}
 	.check input {
 		accent-color: var(--accent);
+	}
+	.check.small {
+		font-size: 12px;
+	}
+	input:disabled,
+	.check:has(input:disabled) {
+		opacity: 0.5;
+		cursor: default;
 	}
 	.filters {
 		display: grid;

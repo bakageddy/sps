@@ -24,6 +24,10 @@ use handlers::{
     healthmeter::*, notes::*, parse::*, runningquery::*, sql::*, stuckquery::*, stuckthread::*,
     threaddump::*,
 };
+use ingest::browse::{
+    glowroot_facets, glowroot_scatter, glowroot_trace_detail, glowroot_trace_profile,
+    glowroot_transactions,
+};
 use ingest::handlers::{
     glowroot_agent_layout, glowroot_agents, glowroot_cancel, glowroot_connect, glowroot_count,
     glowroot_disconnect, glowroot_fetch_trace, glowroot_ingest, glowroot_login, glowroot_runs,
@@ -116,6 +120,11 @@ pub fn launch(database: Option<PathBuf>) {
             glowroot_cancel,
             glowroot_runs,
             glowroot_fetch_trace,
+            glowroot_facets,
+            glowroot_transactions,
+            glowroot_scatter,
+            glowroot_trace_detail,
+            glowroot_trace_profile,
         ])
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())

@@ -31,6 +31,9 @@
 		note: "\u{f249}", // nf-fa-sticky_note
 		check: "\u{f00c}", // nf-fa-check
 		menu: "\u{f0c9}", // nf-fa-bars
+		refresh: "\u{f021}", // nf-fa-refresh
+		help: "\u{f059}", // nf-fa-question_circle
+		info: "\u{f05a}", // nf-fa-info_circle
 	} as const;
 	export type IconName = keyof typeof Icons;
 </script>

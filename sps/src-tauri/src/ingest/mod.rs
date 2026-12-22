@@ -1,3 +1,4 @@
+pub mod browse;
 pub mod cancel;
 pub mod cli;
 pub mod client;
@@ -8,6 +9,7 @@ pub mod glowroot;
 pub mod handlers;
 pub mod listing;
 pub mod pace;
+pub mod profile;
 pub mod run;
 pub mod session;
 pub mod trace;

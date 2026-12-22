@@ -6,6 +6,7 @@ use time_tz::Tz;
 
 use crate::parser::tokenizer::Tokenizer;
 
+pub mod access;
 pub mod connectiondump;
 pub mod cpumemstats;
 pub mod cpumonitoring;

@@ -5,6 +5,7 @@ use crate::{
     handlers::types::IngestEvent,
     parser::{
         Context,
+        access::AccessLogParser,
         fragmentationratio::FragmentationRatioParser,
         healthmeter::{self, HealthMeterParser},
         runningquery::{self, RunningQueryParser},
@@ -191,6 +192,7 @@ where
     let runningqueries = get_files_reverse_sort(&root, "runningqueries", ".txt")?;
     let healthmeter = get_files_reverse_sort(&root, "HealthMeter.html", "")?;
     let fragmentation_ratio = get_files_reverse_sort(&root, "FragmentationRatio", ".txt")?;
+    let accesslogs = get_files_reverse_sort(&root, "access_log", ".txt")?;
     Ok(LogFiles {
         healthmeter,
         cpumonitoring,
@@ -201,6 +203,7 @@ where
         connectiondump,
         threaddump,
         fragmentation_ratio,
+        accesslogs,
     })
 }
 
@@ -238,6 +241,7 @@ where
         connectiondump,
         healthmeter,
         fragmentation_ratio,
+        accesslogs,
     } = get_files(root)?;
 
     let result = parse_healthmeter_and_persist(&healthmeter, store.clone(), app.clone().as_ref());
@@ -365,11 +369,35 @@ where
             result
         });
 
+        let len = accesslogs.len();
+        if len <= 10 {
+            s.spawn(|| -> Result<()> {
+                let result = parse_accesslogs_and_persist(&accesslogs, store.clone(), ctx.clone());
+                if let Err(ref e) = result {
+                    warn!("Error during parsing/persisting: {e}");
+                }
+                result
+            });
+        } else {
+            for chunk in accesslogs.chunks(len / 16) {
+                s.spawn(|| -> Result<()> {
+                    let result = parse_accesslogs_and_persist(chunk, store.clone(), ctx.clone());
+                    if let Err(ref e) = result {
+                        warn!("Error during parsing/persisting: {e}");
+                    }
+                    result
+                });
+            }
+        }
+
         // TODO:
         // let _query_monitoring
         // let _pgsql_log
-        // let _access_log
     });
+
+    if let Err(e) = store.checkpoint() {
+        error!("Error during checkpointing database WAL: {e}");
+    }
 
     // NOTE: Every appender has an internal flush whenever its' internal buffers are full
     if let Err(e) = store::flush_results(store.clone()) {
@@ -806,6 +834,61 @@ pub fn parse_threaddump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
                 },
             );
             store::append_threaddump(
+                &cnx,
+                parser.into_iter().flat_map(|item| {
+                    if let Err(e) = item {
+                        let _ = ctx.emit(
+                            "ingest:error",
+                            IngestEvent::Error {
+                                file: Some(entry.to_path_buf()),
+                                message: e.to_string(),
+                            },
+                        );
+                        warn!("Error during parsing {:?} due to {}", entry.display(), e);
+                        None
+                    } else {
+                        item.ok()
+                    }
+                }),
+            )?;
+        } else {
+            let err = parser.unwrap_err();
+            let _ = ctx.emit(
+                "ingest:error",
+                IngestEvent::Error {
+                    file: Some(entry.to_path_buf()),
+                    message: err.to_string(),
+                },
+            );
+            warn!(
+                "Cannot convert bytes of {:?} to UTF8 due to {:?}",
+                entry.display(),
+                err
+            );
+            continue;
+        }
+    }
+    Ok(())
+}
+
+pub fn parse_accesslogs_and_persist(entries: &[PathBuf], store: Store, ctx: Context) -> Result<()> {
+    let entries = entries
+        .iter()
+        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+    let cnx = store.get()?;
+    for (mmap, entry) in entries {
+        info!("Parsing and persisting {:?}", entry.display());
+        let parser = AccessLogParser::from_bytes_with_context(mmap.deref(), ctx.clone());
+        if let Ok(parser) = parser {
+            let _ = ctx.emit(
+                "ingest:file",
+                IngestEvent::File {
+                    kind: "accesslogs",
+                    file: entry.to_path_buf(),
+                },
+            );
+
+            store::append_accesslogs(
                 &cnx,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {

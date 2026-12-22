@@ -31,6 +31,7 @@ pub enum Tables {
     GlowrootQueryTexts,
     GlowrootTraceProfiles,
     GlowrootPoints,
+    AccessLogs,
 }
 
 impl Tables {
@@ -66,6 +67,7 @@ impl Tables {
             Self::GlowrootTraceQueries => "glowroot_trace_queries",
             Self::GlowrootQueryTexts => "glowroot_query_texts",
             Self::GlowrootTraceProfiles => "glowroot_trace_profiles",
+            Self::AccessLogs => "accesslogs",
         }
     }
 }

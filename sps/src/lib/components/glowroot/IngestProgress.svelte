@@ -5,8 +5,10 @@
 	 * last ~15 s of progress samples so a stall shows up as a falling rate
 	 * instead of a frozen estimate.
 	 */
+	import { prefs } from "$lib/glowroot-traces.svelte";
 	import {
 		cancel,
+		form,
 		etaSeconds,
 		rate,
 		ready,
@@ -117,7 +119,8 @@
 		{#if r.message}<p class="error">{r.message}</p>{/if}
 		{#if r.stored > 0}
 			<p class="note">
-				Traces are in the database. Look at them in the <a href="/sql">SQL Console</a> — a trace browser is next.
+				{form.mode.value === "points" ? "Points" : "Traces"} are in the database.
+				<button type="button" class="linkish" onclick={() => (prefs.tab.value = "traces")}>Open the Traces tab</button>
 			</p>
 		{/if}
 	</div>
@@ -262,6 +265,13 @@
 		margin: 10px 0 0;
 		font-size: 12px;
 		color: var(--fg-muted);
+	}
+	.linkish {
+		padding: 0;
+		background: none;
+		font-size: 12px;
+		color: var(--accent);
+		text-decoration: underline;
 	}
 	.outcome {
 		text-transform: uppercase;
