@@ -360,10 +360,71 @@ pub mod error {
 
 #[cfg(test)]
 mod test {
-    use crate::parser::access::AccessLogParser;
+    use crate::parser::access::{AccessLogParser, parse_ipv4, parse_seconds_as_millis};
     use crate::util;
     use std::assert_matches;
+    use std::net::Ipv4Addr;
     use std::ops::Deref;
+
+    #[test]
+    fn seconds_as_millis() {
+        assert_eq!(parse_seconds_as_millis("12.8900").unwrap(), 12890);
+        // 0.29 * 1000 in f32 truncated to 289
+        assert_eq!(parse_seconds_as_millis("0.29").unwrap(), 290);
+        assert_eq!(parse_seconds_as_millis("0.0010").unwrap(), 1);
+        assert_eq!(parse_seconds_as_millis("0.0009").unwrap(), 0);
+        assert_eq!(parse_seconds_as_millis("1.2").unwrap(), 1200);
+        assert_eq!(parse_seconds_as_millis("5").unwrap(), 5000);
+        assert_eq!(parse_seconds_as_millis("5.").unwrap(), 5000);
+        assert_eq!(parse_seconds_as_millis("3.14159").unwrap(), 3141);
+        assert_eq!(
+            parse_seconds_as_millis("999999999999999.999").unwrap(),
+            999_999_999_999_999_999
+        );
+    }
+
+    #[test]
+    fn seconds_as_millis_rejects() {
+        for bad in [
+            "", ".5", "-1.0", "1.2.3", "1,5", "12.89a0", " 1.0", "1e3", "1000000000000000.0",
+        ] {
+            assert!(parse_seconds_as_millis(bad).is_err(), "accepted {bad:?}");
+        }
+    }
+
+    #[test]
+    fn ipv4_matches_std() {
+        for ip in [
+            "0.0.0.0",
+            "127.0.0.1",
+            "10.20.30.40",
+            "192.168.1.255",
+            "255.255.255.255",
+        ] {
+            let expected = ip.parse::<Ipv4Addr>().unwrap().to_bits();
+            assert_eq!(parse_ipv4(ip).unwrap(), expected, "{ip}");
+        }
+    }
+
+    #[test]
+    fn ipv4_rejects() {
+        for bad in [
+            "",
+            "1.2.3",
+            "1.2.3.4.5",
+            "256.0.0.1",
+            "1.2.3.999",
+            "1..3.4",
+            ".1.2.3",
+            "1.2.3.",
+            "1.2.3.4 ",
+            "a.b.c.d",
+            "1.2.3.-4",
+            "1000.2.3.4",
+        ] {
+            assert!(parse_ipv4(bad).is_err(), "accepted {bad:?}");
+        }
+    }
 
     #[test]
     fn access_log_file_single() {

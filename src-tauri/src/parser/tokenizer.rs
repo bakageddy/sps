@@ -146,6 +146,46 @@ impl<'a> Tokenizer<'a> {
     }
 }
 
+#[cfg(test)]
+mod test {
+    use crate::parser::tokenizer::{Tokenizer, from_utf8};
+
+    #[test]
+    fn take_until_space_matches_take_until_fallible() {
+        let line = "2026-11-14 13:00:01 null 12.8900 GET";
+        let mut fast = Tokenizer::new(line);
+        let mut slow = Tokenizer::new(line);
+        for _ in 0..4 {
+            assert_eq!(
+                fast.take_until_space().unwrap(),
+                slow.take_until_fallible(" ").unwrap()
+            );
+        }
+        assert!(fast.take_until_space().is_err());
+        assert_eq!(fast.remaining(), "GET");
+    }
+
+    #[test]
+    fn take_until_space_multibyte() {
+        let mut tok = Tokenizer::new("héllo wörld x");
+        assert_eq!(tok.take_until_space().unwrap(), "héllo");
+        assert_eq!(tok.take_until_space().unwrap(), "wörld");
+        assert_eq!(tok.remaining(), "x");
+    }
+
+    #[test]
+    fn from_utf8_matches_std() {
+        let valid = "plain ascii, ünïcödé, 日本語".as_bytes();
+        assert_eq!(from_utf8(valid).unwrap(), std::str::from_utf8(valid).unwrap());
+
+        let invalid = b"abc\xffdef";
+        let ours = from_utf8(invalid).unwrap_err();
+        let theirs = std::str::from_utf8(invalid).unwrap_err();
+        assert_eq!(ours.valid_up_to(), theirs.valid_up_to());
+        assert_eq!(ours.valid_up_to(), 3);
+    }
+}
+
 pub mod error {
     #[non_exhaustive]
     #[derive(Debug, thiserror::Error)]
