@@ -181,9 +181,6 @@ impl<'a> Iterator for AccessLogParser<'a> {
         let line = tok.get_line()?;
         self.1 = ParserState::Entry;
         let entry = AccessLog::parse_with(line, &self.2);
-        if let Err(_) = entry {
-            dbg!(line);
-        }
         self.0 = tok.remaining();
         Some(entry)
     }
@@ -297,8 +294,8 @@ pub mod error {
 mod test {
     use crate::parser::access::AccessLogParser;
     use crate::util;
-    use std::ops::Deref;
     use std::assert_matches;
+    use std::ops::Deref;
 
     #[test]
     fn access_log_file_single() {

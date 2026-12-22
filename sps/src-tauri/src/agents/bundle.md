@@ -8,6 +8,11 @@ DuckDB database that can be queried with SQL.
 1. `sps parse <bundle-folder> -d bundle.duckdb` reads the logs into a new
    database file. Add `--zone Area/City` (an IANA zone such as Asia/Kolkata)
    only when the bundle's own zone is missing or wrong (see Times).
+   Every kind of log is read by default (`--all`). `--only` narrows it to the
+   kinds named, comma-separated: `cpumemstats`, `cpumonitoring`,
+   `connectiondump`, `threaddump`, `stuckthreads`, `stuckqueries`,
+   `runningqueries`, `fragmentationratio`, `access`. `HealthMeter.html` is read
+   either way, since it carries the zone; `--no-healthmeter` skips it.
 2. `sps schema bundle.duckdb` prints every table, its row count and columns as
    JSON.
 3. `sps query "<sql>" -d bundle.duckdb` runs a query and prints the result as
@@ -48,6 +53,22 @@ recognised by how its name starts, so rotated copies (`stuckthreads1.txt`,
 All of these except `HealthMeter.html` end in `.txt`. Note that the `cd` prefix
 matches any `.txt` file whose name starts with "cd".
 
+**Access logs are in a folder of their own.** A bundle keeps the HTTP access
+logs in a subfolder, usually named `access`. sps does not look for that folder
+or care what it is called: it reads whatever folder it is given, with the same
+rules as above, so point `sps parse` at the access folder itself and give it
+the same database:
+
+    sps parse <bundle-folder>/access -d bundle.duckdb --only access --zone Area/City
+
+| file name starts with | tables       |
+| --------------------- | ------------ |
+| `access_log`          | `accesslogs` |
+
+These files end in `.txt` too. Pass `--zone` here: the access folder has no
+`HealthMeter.html`, so without it the access log times are read as UTC and do
+not line up with the rest of the bundle.
+
 ## How the logs relate
 
 **Incidents.** When the server hits a threshold, SDP writes one set of logs at
@@ -71,6 +92,12 @@ it had dumped shortly before, so nothing else was written for it.
 **Stuck threads.** Whenever a request thread runs longer than 10 seconds, SDP
 writes a `stuckthreads` entry and a snapshot of the database's queries to
 `stuckqueries`. Match a stuck thread to its query snapshot by time.
+
+**Access logs.** The server writes one `access_log` line per finished request,
+independent of incidents. Use them to see the traffic around an incident or a
+stuck thread: the requests in a time window, their response times and status
+codes. A request is logged when it ends, so it started at about
+`timestamp - span_ms`.
 
 **The rest.** `FragmentationRatio` and `HealthMeter.html` are written at times
 that do not follow a known pattern.
@@ -194,6 +221,25 @@ runningqueries tables, in `stuckquery_pgsql`, `stuckquery_mssql` and
 time that sps reads the bundle's zone from.
 
 <!-- columns: healthmeter -->
+
+### access_log
+
+`accesslogs`: one row per request, from the bundle's access folder (see Which
+files are read).
+
+- `timestamp` is when the request ended, to the second.
+- `user` is the SDP user id, empty when the log had none.
+- `span_ms` is how long the request took, in milliseconds (the log writes
+  seconds; sps keeps whole milliseconds).
+- `method`, `status_code` and `uri` are the request's HTTP method, response
+  status and path; `query_params` and `headers` are the logged query
+  parameters and headers as text, empty when the log has `-`.
+- `client_ip` and `server_ip` are IPv4 addresses stored as 32-bit integers.
+  To read one as dotted text:
+  `concat_ws('.', client_ip >> 24, (client_ip >> 16) & 255, (client_ip >> 8) & 255, client_ip & 255)`.
+- `sent_bytes` is the response size, empty when the log has `-`.
+
+<!-- columns: accesslogs -->
 
 ### notes
 

@@ -1,5 +1,5 @@
 use crate::handlers::types::IngestEvent;
-use crate::types::AppState;
+use crate::types::{AppState, Selection};
 use crate::util;
 use std::path::PathBuf;
 use std::sync::Mutex;
@@ -24,8 +24,13 @@ pub async fn parse_logs(
                 },
             )
             .unwrap();
-        if let Err(e) = util::parse_and_persist(path.clone(), store, Some(app_handle.clone()), None)
-        {
+        if let Err(e) = util::parse_and_persist(
+            path.clone(),
+            store,
+            Some(app_handle.clone()),
+            None,
+            &Selection::ALL,
+        ) {
             return Err(format!("Error during parsing {path}: {e}"));
         };
         app_handle.emit("ingest:finished", ()).unwrap();

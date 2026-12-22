@@ -198,7 +198,14 @@ pub fn run() {
                 path,
                 database,
                 zone,
+                only,
+                all: _,
+                no_healthmeter,
             } => {
+                let selection = types::Selection {
+                    only,
+                    healthmeter: !no_healthmeter,
+                };
                 let store = match Store::init(database) {
                     Ok(x) => x,
                     Err(e) => {
@@ -207,7 +214,7 @@ pub fn run() {
                     }
                 };
 
-                if let Err(e) = util::parse_and_persist(&path, store, None, zone) {
+                if let Err(e) = util::parse_and_persist(&path, store, None, zone, &selection) {
                     warn!(
                         "Error during parsing/persisting entries from {:?}: {e}",
                         path.display()

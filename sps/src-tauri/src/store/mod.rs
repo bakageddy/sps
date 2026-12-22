@@ -103,59 +103,6 @@ impl Clone for Store {
     }
 }
 
-pub fn flush_results(store: Store) -> Result<(), store::error::Error> {
-    let cnx = store.get()?;
-    let mut cpumonitoring = cnx.appender_to_db(Tables::CPUMonitoring.as_str(), "main")?;
-    let mut cpumonitoring_traces =
-        cnx.appender_to_db(Tables::CPUMonitoringStackTraces.as_str(), "main")?;
-    let mut linux_stat = cnx.appender_to_db(Tables::LinuxStats.as_str(), "main")?;
-    let mut windows_cpu = cnx.appender_to_db(Tables::WindowsCPUStats.as_str(), "main")?;
-    let mut windows_mem = cnx.appender_to_db(Tables::WindowsMemoryStats.as_str(), "main")?;
-    let mut stuckthread = cnx.appender_to_db(Tables::Stuckthread.as_str(), "main")?;
-    let mut stuckthread_traces = cnx.appender_to_db(Tables::StuckthreadTraces.as_str(), "main")?;
-
-    let mut pgsql_appender = cnx.appender_to_db(Tables::StuckqueryPGSQL.as_str(), "main")?;
-    let mut mssql_appender = cnx.appender_to_db(Tables::StuckqueryMSSQL.as_str(), "main")?;
-    let mut block_appender =
-        cnx.appender_to_db(Tables::StuckqueryBlockingMSSQL.as_str(), "main")?;
-    let mut cd = cnx.appender_to_db(Tables::ConnectionDump.as_str(), "main")?;
-    let mut cd_traces = cnx.appender_to_db(Tables::ConnectionDumpTraces.as_str(), "main")?;
-    let mut threaddump = cnx.appender_to_db(Tables::Threaddump.as_str(), "main")?;
-    let mut threads = cnx.appender_to_db(Tables::ThreaddumpThreads.as_str(), "main")?;
-    let mut thread_traces = cnx.appender_to_db(Tables::ThreaddumpTraces.as_str(), "main")?;
-    let mut runningquery_pgsql = cnx.appender_to_db(Tables::RunningQueryPGSQL.as_str(), "main")?;
-    let mut runningquery_mssql = cnx.appender_to_db(Tables::RunningQueryMSSQL.as_str(), "main")?;
-    let mut runningquery_mssql_blocking =
-        cnx.appender_to_db(Tables::RunningQueryBlockingMSSQL.as_str(), "main")?;
-    let mut runningquery_spwho2 =
-        cnx.appender_to_db(Tables::RunningQuerySPWho2.as_str(), "main")?;
-    let mut healthmeter = cnx.appender_to_db(Tables::HealthMeter.as_str(), "main")?;
-    let mut accesslogs = cnx.appender_to_db(Tables::AccessLogs.as_str(), "main")?;
-
-    cpumonitoring.flush()?;
-    cpumonitoring_traces.flush()?;
-    linux_stat.flush()?;
-    windows_cpu.flush()?;
-    windows_mem.flush()?;
-    stuckthread.flush()?;
-    stuckthread_traces.flush()?;
-    pgsql_appender.flush()?;
-    mssql_appender.flush()?;
-    block_appender.flush()?;
-    runningquery_pgsql.flush()?;
-    runningquery_mssql.flush()?;
-    runningquery_mssql_blocking.flush()?;
-    runningquery_spwho2.flush()?;
-    cd.flush()?;
-    cd_traces.flush()?;
-    threaddump.flush()?;
-    threads.flush()?;
-    thread_traces.flush()?;
-    healthmeter.flush()?;
-    accesslogs.flush()?;
-    Ok(())
-}
-
 pub fn append_cpumonitoring<'a>(
     cnx: &Connection,
     iter: impl Iterator<Item = CPUMonitoring<'a>>,

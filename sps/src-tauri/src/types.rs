@@ -20,6 +20,40 @@ pub struct LogFiles {
     pub accesslogs: Vec<PathBuf>,
 }
 
+/// A kind of log `sps parse --only` can pick. HealthMeter is not one: it
+/// carries the bundle's zone, so it is read unless `--no-healthmeter`.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LogKind {
+    Cpumemstats,
+    Cpumonitoring,
+    Connectiondump,
+    Threaddump,
+    Stuckthreads,
+    Stuckqueries,
+    Runningqueries,
+    Fragmentationratio,
+    Access,
+}
+
+/// Which logs one parse reads.
+#[derive(Debug, Clone)]
+pub struct Selection {
+    /// empty = every kind
+    pub only: Vec<LogKind>,
+    pub healthmeter: bool,
+}
+
+impl Selection {
+    pub const ALL: Self = Self {
+        only: Vec::new(),
+        healthmeter: true,
+    };
+
+    pub fn wants(&self, kind: LogKind) -> bool {
+        self.only.is_empty() || self.only.contains(&kind)
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum TimestampError {
     #[error("Time/Date Parsing failed: {0}")]

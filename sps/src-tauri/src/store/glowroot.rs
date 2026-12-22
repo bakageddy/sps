@@ -502,7 +502,7 @@ fn append_profiles(
 }
 
 #[cfg(test)]
-pub(crate) mod tests {
+mod tests {
     use super::*;
     use crate::ingest::trace::{
         EntriesReply, HeaderReply, Profile, QueriesReply, QueryText, text_key,
@@ -515,11 +515,11 @@ pub(crate) mod tests {
     const QUERIES: &str = r#"{"queries":[{"type":"SQL","sharedQueryTextIndex":0,"totalDurationNanos":111387200.0,"executionCount":14}],"sharedQueryTexts":[{"fullText":"select 1"}]}"#;
     const PROFILE: &str = r#"{"unfilteredSampleCount":21,"rootNodes":[{"stackTraceElement":"java.lang.Thread.run()","sampleCount":21}]}"#;
 
-    pub(crate) fn store() -> Store {
+    fn store() -> Store {
         Store::init(None::<&Path>).unwrap()
     }
 
-    pub(crate) fn trace(agent: &str, id: &str, capture: u64) -> FetchedTrace {
+    fn trace(agent: &str, id: &str, capture: u64) -> FetchedTrace {
         let header =
             serde_json::from_str::<HeaderReply>(&HEADER.replace("CAPTURE", &capture.to_string()))
                 .unwrap()

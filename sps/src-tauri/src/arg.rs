@@ -1,6 +1,8 @@
 use std::path::PathBuf;
 use time_tz::{Tz, timezones};
 
+use crate::types::LogKind;
+
 #[derive(clap::Parser)]
 pub struct AppArgs {
     #[command(subcommand)]
@@ -22,6 +24,20 @@ pub enum Command {
         /// Overrides the Timezone region of the log bundle
         #[arg(long, short, value_parser = tz)]
         zone: Option<&'static Tz>,
+
+        /// Only these kinds of logs, comma-separated or repeated
+        /// (e.g. --only connectiondump,threaddump)
+        #[arg(long, value_delimiter = ',', conflicts_with = "all")]
+        only: Vec<LogKind>,
+
+        /// Every kind of log; the default when --only is not given
+        #[arg(long)]
+        all: bool,
+
+        /// Skip HealthMeter.html: no healthmeter rows, and the zone comes from
+        /// --zone (or is UTC)
+        #[arg(long)]
+        no_healthmeter: bool,
     },
 
     /// Launches the GUI with the --database

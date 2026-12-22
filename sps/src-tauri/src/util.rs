@@ -30,7 +30,7 @@ use crate::{
         stuckthread::StuckthreadParser, threaddump::ThreadDumpParser,
     },
     store::{self, Store},
-    types::{LogFiles, ParseInt, TimestampError},
+    types::{LogFiles, LogKind, ParseInt, Selection, TimestampError},
 };
 
 pub type Result<T> = std::result::Result<T, crate::error::Error>;
@@ -78,7 +78,7 @@ pub fn unix_timestamp_millis(
             };
         timey_wimey
             .checked_to_utc()
-            .ok_or_else(|| TimestampError::InvalidTime)?
+            .ok_or(TimestampError::InvalidTime)?
             .unix_timestamp_nanos()
         // timey_wimey.unix_timestamp_nanos()
     } else {
@@ -111,7 +111,7 @@ pub fn utc_unix_timestamp_millis_optional_offset(
         };
         offset
             .checked_to_utc()
-            .ok_or_else(|| TimestampError::InvalidTime)?
+            .ok_or(TimestampError::InvalidTime)?
             .unix_timestamp_nanos()
             / 1_000_000
     } else {
@@ -179,20 +179,33 @@ where
     Ok(entries)
 }
 
-pub fn get_files<P>(root: P) -> std::io::Result<LogFiles>
+/// The selected kinds' files; a kind left out gets none, so its parse runs on
+/// nothing.
+pub fn get_files<P>(root: P, selection: &Selection) -> std::io::Result<LogFiles>
 where
     P: AsRef<Path>,
 {
-    let cpumonitoring = get_files_reverse_sort(&root, "CPUMonitoring", ".txt")?;
-    let cpumemstats = get_files_reverse_sort(&root, "cpumemstats", ".txt")?;
-    let stuckthreads = get_files_reverse_sort(&root, "stuckthreads", ".txt")?;
-    let stuckqueries = get_files_reverse_sort(&root, "stuckqueries", ".txt")?;
-    let connectiondump = get_files_reverse_sort(&root, "cd", ".txt")?;
-    let threaddump = get_files_reverse_sort(&root, "threaddump", ".txt")?;
-    let runningqueries = get_files_reverse_sort(&root, "runningqueries", ".txt")?;
-    let healthmeter = get_files_reverse_sort(&root, "HealthMeter.html", "")?;
-    let fragmentation_ratio = get_files_reverse_sort(&root, "FragmentationRatio", ".txt")?;
-    let accesslogs = get_files_reverse_sort(&root, "access_log", ".txt")?;
+    let pick = |kind: LogKind, prefix: &str| -> std::io::Result<Vec<PathBuf>> {
+        if selection.wants(kind) {
+            get_files_reverse_sort(&root, prefix, ".txt")
+        } else {
+            Ok(Vec::new())
+        }
+    };
+    let cpumonitoring = pick(LogKind::Cpumonitoring, "CPUMonitoring")?;
+    let cpumemstats = pick(LogKind::Cpumemstats, "cpumemstats")?;
+    let stuckthreads = pick(LogKind::Stuckthreads, "stuckthreads")?;
+    let stuckqueries = pick(LogKind::Stuckqueries, "stuckqueries")?;
+    let connectiondump = pick(LogKind::Connectiondump, "cd")?;
+    let threaddump = pick(LogKind::Threaddump, "threaddump")?;
+    let runningqueries = pick(LogKind::Runningqueries, "runningqueries")?;
+    let fragmentation_ratio = pick(LogKind::Fragmentationratio, "FragmentationRatio")?;
+    let accesslogs = pick(LogKind::Access, "access_log")?;
+    let healthmeter = if selection.healthmeter {
+        get_files_reverse_sort(&root, "HealthMeter.html", "")?
+    } else {
+        Vec::new()
+    };
     Ok(LogFiles {
         healthmeter,
         cpumonitoring,
@@ -227,6 +240,7 @@ pub fn parse_and_persist<P>(
     store: Store,
     app: Option<AppHandle>,
     zone: Option<&'static Tz>,
+    selection: &Selection,
 ) -> Result<()>
 where
     P: AsRef<Path>,
@@ -242,7 +256,7 @@ where
         healthmeter,
         fragmentation_ratio,
         accesslogs,
-    } = get_files(root)?;
+    } = get_files(root, selection)?;
 
     let result = parse_healthmeter_and_persist(&healthmeter, store.clone(), app.clone().as_ref());
     if let Err(ref e) = result {
@@ -399,10 +413,6 @@ where
         error!("Error during checkpointing database WAL: {e}");
     }
 
-    // NOTE: Every appender has an internal flush whenever its' internal buffers are full
-    if let Err(e) = store::flush_results(store.clone()) {
-        error!("Error during flushing database results: {}", e);
-    }
     Ok(())
 }
 
