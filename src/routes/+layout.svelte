@@ -444,7 +444,7 @@
 <style>
 	.shell {
 		display: flex;
-		height: 100vh;
+		height: 100%;
 	}
 
 	.sidebar {
