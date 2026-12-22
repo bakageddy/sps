@@ -30,6 +30,7 @@ pub async fn parse_logs(
             Some(app_handle.clone()),
             None,
             &Selection::ALL,
+            None,
         ) {
             return Err(format!("Error during parsing {path}: {e}"));
         };

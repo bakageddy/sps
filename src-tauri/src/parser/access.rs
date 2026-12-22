@@ -386,7 +386,15 @@ mod test {
     #[test]
     fn seconds_as_millis_rejects() {
         for bad in [
-            "", ".5", "-1.0", "1.2.3", "1,5", "12.89a0", " 1.0", "1e3", "1000000000000000.0",
+            "",
+            ".5",
+            "-1.0",
+            "1.2.3",
+            "1,5",
+            "12.89a0",
+            " 1.0",
+            "1e3",
+            "1000000000000000.0",
         ] {
             assert!(parse_seconds_as_millis(bad).is_err(), "accepted {bad:?}");
         }

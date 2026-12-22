@@ -17,6 +17,7 @@ use memmap2::Advice;
 use rayon::{iter::ParallelIterator, slice::ParallelSlice};
 use std::{
     fs,
+    num::NonZeroUsize,
     ops::Deref,
     path::{Path, PathBuf},
 };
@@ -242,10 +243,19 @@ pub fn parse_and_persist<P>(
     app: Option<AppHandle>,
     zone: Option<&'static Tz>,
     selection: &Selection,
+    threads: Option<NonZeroUsize>,
 ) -> Result<()>
 where
     P: AsRef<Path>,
 {
+    // Every kind, and every chunk of the chunked kinds, runs on these workers,
+    // so at most `threads` files are being parsed and appended at once.
+    // num_threads(0) is rayon's default: RAYON_NUM_THREADS, else one per core.
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads.map_or(0, NonZeroUsize::get))
+        .thread_name(|i| format!("sps-parse-{i}"))
+        .build()?;
+
     let LogFiles {
         threaddump,
         cpumonitoring,
@@ -271,72 +281,66 @@ where
     };
     let ctx = Context { zone, handle: app };
 
-    std::thread::scope(|s| {
-        let _ = s.spawn(|| -> Result<()> {
-            let result = parse_cpumemstats_and_persist(&cpumemstats, store.clone(), ctx.clone());
-            if let Err(ref e) = result {
-                warn!("Error during parsing/persisting: {e}");
-            }
-            result
+    pool.scope(|s| {
+        s.spawn(|_| {
+            warn_on_error(parse_cpumemstats_and_persist(
+                &cpumemstats,
+                store.clone(),
+                ctx.clone(),
+            ))
         });
 
-        let _ = s.spawn(|| -> Result<()> {
-            let result =
-                parse_cpumonitoring_and_persist(&cpumonitoring, store.clone(), ctx.clone());
-            if let Err(ref e) = result {
-                warn!("Error during parsing/persisting: {e}");
-            }
-            result
+        s.spawn(|_| {
+            warn_on_error(parse_cpumonitoring_and_persist(
+                &cpumonitoring,
+                store.clone(),
+                ctx.clone(),
+            ))
         });
 
-        s.spawn(|| {
+        s.spawn(|_| {
             persist_in_parallel(&stuckthreads, |chunk| {
                 parse_stuckthreads_and_persist(chunk, store.clone(), ctx.clone())
             })
         });
 
-        s.spawn(|| {
+        s.spawn(|_| {
             persist_in_parallel(&threaddump, |chunk| {
                 parse_threaddump_and_persist(chunk, store.clone(), ctx.clone())
             })
         });
 
-        let _ = s.spawn(|| -> Result<()> {
-            let result = parse_stuckqueries_and_persist(&stuckqueries, store.clone(), ctx.clone());
-            if let Err(ref e) = result {
-                warn!("Error during parsing/persisting: {e}");
-            }
-            result
+        s.spawn(|_| {
+            warn_on_error(parse_stuckqueries_and_persist(
+                &stuckqueries,
+                store.clone(),
+                ctx.clone(),
+            ))
         });
 
-        let _ = s.spawn(|| -> Result<()> {
-            let result =
-                parse_runningqueries_and_persist(&runningqueries, store.clone(), ctx.clone());
-            if let Err(ref e) = result {
-                warn!("Error during parsing/persisting: {e}");
-            }
-            result
+        s.spawn(|_| {
+            warn_on_error(parse_runningqueries_and_persist(
+                &runningqueries,
+                store.clone(),
+                ctx.clone(),
+            ))
         });
 
-        s.spawn(|| {
+        s.spawn(|_| {
             persist_in_parallel(&connectiondump, |chunk| {
                 parse_connectiondump_and_persist(chunk, store.clone(), ctx.clone())
             })
         });
 
-        s.spawn(|| -> Result<()> {
-            let result = parse_fragmentation_ratio_and_persist(
+        s.spawn(|_| {
+            warn_on_error(parse_fragmentation_ratio_and_persist(
                 &fragmentation_ratio,
                 store.clone(),
                 ctx.clone(),
-            );
-            if let Err(ref e) = result {
-                warn!("Error during parsing/persisting: {e}");
-            }
-            result
+            ))
         });
 
-        s.spawn(|| {
+        s.spawn(|_| {
             persist_in_parallel(&accesslogs, |chunk| {
                 parse_accesslogs_and_persist(chunk, store.clone(), ctx.clone())
             })
@@ -354,10 +358,16 @@ where
     Ok(())
 }
 
-/// Runs `persist` over `files` on rayon's global pool: at most one chunk per
-/// worker (n workers, one per core by default), every chunk at least one file.
-/// Each chunk takes one pooled connection while it runs. Errors are logged, as
-/// for the kinds that run on a single thread.
+fn warn_on_error(result: Result<()>) {
+    if let Err(e) = result {
+        warn!("Error during parsing/persisting: {e}");
+    }
+}
+
+/// Runs `persist` over `files` on the current rayon pool (the one built in
+/// `parse_and_persist`): at most one chunk per worker, every chunk at least
+/// one file. Each chunk takes one pooled connection while it runs. Errors are
+/// logged, as for the kinds that run as a single task.
 fn persist_in_parallel<F>(files: &[PathBuf], persist: F)
 where
     F: Fn(&[PathBuf]) -> Result<()> + Sync,
@@ -366,11 +376,9 @@ where
         return;
     }
     let chunk_size = files.len().div_ceil(rayon::current_num_threads());
-    files.par_chunks(chunk_size).for_each(|chunk| {
-        if let Err(e) = persist(chunk) {
-            warn!("Error during parsing/persisting: {e}");
-        }
-    });
+    files
+        .par_chunks(chunk_size)
+        .for_each(|chunk| warn_on_error(persist(chunk)));
 }
 
 fn parse_fragmentation_ratio_and_persist(

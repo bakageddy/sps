@@ -201,12 +201,20 @@ pub fn run() {
                 only,
                 all: _,
                 no_healthmeter,
+                threads,
             } => {
                 let selection = types::Selection {
                     only,
                     healthmeter: !no_healthmeter,
                 };
-                let store = match Store::init(database) {
+                // One worker per core unless --threads, and one pooled
+                // connection per worker.
+                let threads = threads.unwrap_or_else(|| {
+                    std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN)
+                });
+                let connections =
+                    std::num::NonZeroU32::try_from(threads).unwrap_or(std::num::NonZeroU32::MAX);
+                let store = match Store::init_with_size(database, connections) {
                     Ok(x) => x,
                     Err(e) => {
                         warn!("Cannot load/initialize database due to: {e}");
@@ -214,7 +222,9 @@ pub fn run() {
                     }
                 };
 
-                if let Err(e) = util::parse_and_persist(&path, store, None, zone, &selection) {
+                if let Err(e) =
+                    util::parse_and_persist(&path, store, None, zone, &selection, Some(threads))
+                {
                     warn!(
                         "Error during parsing/persisting entries from {:?}: {e}",
                         path.display()

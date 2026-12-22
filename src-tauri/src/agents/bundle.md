@@ -13,6 +13,8 @@ DuckDB database that can be queried with SQL.
    `connectiondump`, `threaddump`, `stuckthreads`, `stuckqueries`,
    `runningqueries`, `fragmentationratio`, `access`. `HealthMeter.html` is read
    either way, since it carries the zone; `--no-healthmeter` skips it.
+   `--threads N` (`-j N`) caps how many files are parsed at once; the default
+   is one per core.
 2. `sps schema bundle.duckdb` prints every table, its row count and columns as
    JSON.
 3. `sps query "<sql>" -d bundle.duckdb` runs a query and prints the result as

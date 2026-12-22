@@ -10,4 +10,6 @@ pub enum Error {
     Parse(#[from] parser::error::Error),
     #[error("Database Error: {0}")]
     Store(#[from] store::error::Error),
+    #[error("Cannot start the worker threads: {0}")]
+    ThreadPool(#[from] rayon::ThreadPoolBuildError),
 }

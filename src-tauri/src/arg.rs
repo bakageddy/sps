@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use time_tz::{Tz, timezones};
 
@@ -38,6 +39,11 @@ pub enum Command {
         /// --zone (or is UTC)
         #[arg(long)]
         no_healthmeter: bool,
+
+        /// Worker threads for parsing and persisting; defaults to the number
+        /// of cores
+        #[arg(long, short = 'j')]
+        threads: Option<NonZeroUsize>,
     },
 
     /// Launches the GUI with the --database

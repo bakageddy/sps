@@ -176,7 +176,10 @@ mod test {
     #[test]
     fn from_utf8_matches_std() {
         let valid = "plain ascii, ünïcödé, 日本語".as_bytes();
-        assert_eq!(from_utf8(valid).unwrap(), std::str::from_utf8(valid).unwrap());
+        assert_eq!(
+            from_utf8(valid).unwrap(),
+            std::str::from_utf8(valid).unwrap()
+        );
 
         let invalid = b"abc\xffdef";
         let ours = from_utf8(invalid).unwrap_err();

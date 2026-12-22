@@ -14,7 +14,7 @@ pub mod tables;
 pub mod threaddump;
 pub mod types;
 
-use std::{iter, path::Path};
+use std::{iter, num::NonZeroU32, path::Path};
 
 use duckdb::{Connection, DuckdbConnectionManager, params};
 use r2d2::{Pool, PooledConnection};
@@ -53,6 +53,18 @@ impl Store {
     where
         P: AsRef<Path>,
     {
+        Self::init_with_size(path, NonZeroU32::new(32).unwrap())
+    }
+
+    /// `init` with a pool of `connections` instead of 32. `sps parse` sizes it
+    /// to its worker threads, one connection per worker.
+    pub fn init_with_size<P>(
+        path: Option<P>,
+        connections: NonZeroU32,
+    ) -> Result<Self, store::error::Error>
+    where
+        P: AsRef<Path>,
+    {
         let mgr = if let Some(path) = path {
             DuckdbConnectionManager::file(path)?
         } else {
@@ -60,7 +72,7 @@ impl Store {
         };
 
         let schema = include_str!("../../schema.sql");
-        let pool = Pool::builder().max_size(32).build(mgr)?;
+        let pool = Pool::builder().max_size(connections.get()).build(mgr)?;
         let cnx = pool.get()?;
         cnx.execute_batch(schema)?;
 
