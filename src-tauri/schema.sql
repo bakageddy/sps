@@ -4,12 +4,15 @@ USE main;
 SET
   preserve_insertion_order = false;
 
+SET
+  checkpoint_threshold = '10GB';
+
 -- compressed_materialization trips an internal assertion (StringCompress)
 -- when a read plans against string-column statistics that a concurrent
 -- append has made stale, e.g. the Traces tab reading during an ingest.
 -- GLOBAL: this batch runs on one pooled connection, the rest must see it too.
-SET GLOBAL
-  disabled_optimizers = 'compressed_materialization';
+SET
+  GLOBAL disabled_optimizers = 'compressed_materialization';
 
 CREATE
 OR REPLACE TYPE main.cpumonitoring_thread_state AS ENUM (
@@ -505,4 +508,3 @@ CREATE TABLE IF NOT EXISTS main.accesslogs (
   query_params STRING NULL,
   headers STRING NULL,
 );
-
