@@ -35,7 +35,7 @@ impl ToSql for HttpMethod {
 }
 
 impl HttpMethod {
-    fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             HttpMethod::GET => "GET",
             HttpMethod::POST => "POST",
@@ -93,7 +93,7 @@ impl FromStr for Encoding {
 }
 
 impl Encoding {
-    fn as_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Encoding::UTF8 => "UTF-8",
             Encoding::UTF16 => "UTF-16",
