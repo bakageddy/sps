@@ -16,7 +16,7 @@ pub mod types;
 
 use std::{iter, num::NonZeroU32, path::Path};
 
-use duckdb::{Connection, DuckdbConnectionManager, params};
+use duckdb::{Appender, Connection, DuckdbConnectionManager, params};
 use r2d2::{Pool, PooledConnection};
 
 use crate::{
@@ -115,13 +115,177 @@ impl Clone for Store {
     }
 }
 
+// The append_* functions write to appenders their caller opened, so one
+// appender (or one set, for kinds that fill several tables) serves every file
+// of a chunk and is flushed once, at the end, with its error reported.
+
+/// An appender to `table` in the main schema.
+pub fn appender(cnx: &Connection, table: Tables) -> Result<Appender<'_>, store::error::Error> {
+    Ok(cnx.appender_to_db(table.as_str(), "main")?)
+}
+
+/// Writes out what `appender` holds. Dropping an appender also flushes, but
+/// loses the error.
+pub fn flush(appender: &mut Appender<'_>) -> Result<(), store::error::Error> {
+    Ok(appender.flush()?)
+}
+
+pub struct CPUMonitoringAppenders<'c> {
+    cpu: Appender<'c>,
+    traces: Appender<'c>,
+}
+
+impl<'c> CPUMonitoringAppenders<'c> {
+    pub fn open(cnx: &'c Connection) -> Result<Self, store::error::Error> {
+        Ok(Self {
+            cpu: appender(cnx, Tables::CPUMonitoring)?,
+            traces: appender(cnx, Tables::CPUMonitoringStackTraces)?,
+        })
+    }
+
+    pub fn flush(&mut self) -> Result<(), store::error::Error> {
+        flush(&mut self.cpu)?;
+        flush(&mut self.traces)
+    }
+}
+
+pub struct CPUMemStatsAppenders<'c> {
+    linux_stat: Appender<'c>,
+    windows_cpu: Appender<'c>,
+    windows_mem: Appender<'c>,
+}
+
+impl<'c> CPUMemStatsAppenders<'c> {
+    pub fn open(cnx: &'c Connection) -> Result<Self, store::error::Error> {
+        Ok(Self {
+            linux_stat: appender(cnx, Tables::LinuxStats)?,
+            windows_cpu: appender(cnx, Tables::WindowsCPUStats)?,
+            windows_mem: appender(cnx, Tables::WindowsMemoryStats)?,
+        })
+    }
+
+    pub fn flush(&mut self) -> Result<(), store::error::Error> {
+        flush(&mut self.linux_stat)?;
+        flush(&mut self.windows_cpu)?;
+        flush(&mut self.windows_mem)
+    }
+}
+
+pub struct StuckthreadAppenders<'c> {
+    stuckthread: Appender<'c>,
+    traces: Appender<'c>,
+}
+
+impl<'c> StuckthreadAppenders<'c> {
+    pub fn open(cnx: &'c Connection) -> Result<Self, store::error::Error> {
+        Ok(Self {
+            stuckthread: appender(cnx, Tables::Stuckthread)?,
+            traces: appender(cnx, Tables::StuckthreadTraces)?,
+        })
+    }
+
+    pub fn flush(&mut self) -> Result<(), store::error::Error> {
+        flush(&mut self.stuckthread)?;
+        flush(&mut self.traces)
+    }
+}
+
+pub struct StuckQueryAppenders<'c> {
+    pgsql: Appender<'c>,
+    mssql: Appender<'c>,
+    blocking: Appender<'c>,
+}
+
+impl<'c> StuckQueryAppenders<'c> {
+    pub fn open(cnx: &'c Connection) -> Result<Self, store::error::Error> {
+        Ok(Self {
+            pgsql: appender(cnx, Tables::StuckqueryPGSQL)?,
+            mssql: appender(cnx, Tables::StuckqueryMSSQL)?,
+            blocking: appender(cnx, Tables::StuckqueryBlockingMSSQL)?,
+        })
+    }
+
+    pub fn flush(&mut self) -> Result<(), store::error::Error> {
+        flush(&mut self.pgsql)?;
+        flush(&mut self.mssql)?;
+        flush(&mut self.blocking)
+    }
+}
+
+pub struct RunningQueryAppenders<'c> {
+    pgsql: Appender<'c>,
+    mssql: Appender<'c>,
+    blocking: Appender<'c>,
+    spwho2: Appender<'c>,
+}
+
+impl<'c> RunningQueryAppenders<'c> {
+    pub fn open(cnx: &'c Connection) -> Result<Self, store::error::Error> {
+        Ok(Self {
+            pgsql: appender(cnx, Tables::RunningQueryPGSQL)?,
+            mssql: appender(cnx, Tables::RunningQueryMSSQL)?,
+            blocking: appender(cnx, Tables::RunningQueryBlockingMSSQL)?,
+            spwho2: appender(cnx, Tables::RunningQuerySPWho2)?,
+        })
+    }
+
+    pub fn flush(&mut self) -> Result<(), store::error::Error> {
+        flush(&mut self.pgsql)?;
+        flush(&mut self.mssql)?;
+        flush(&mut self.blocking)?;
+        flush(&mut self.spwho2)
+    }
+}
+
+pub struct ConnectionDumpAppenders<'c> {
+    connectiondump: Appender<'c>,
+    traces: Appender<'c>,
+}
+
+impl<'c> ConnectionDumpAppenders<'c> {
+    pub fn open(cnx: &'c Connection) -> Result<Self, store::error::Error> {
+        Ok(Self {
+            connectiondump: appender(cnx, Tables::ConnectionDump)?,
+            traces: appender(cnx, Tables::ConnectionDumpTraces)?,
+        })
+    }
+
+    pub fn flush(&mut self) -> Result<(), store::error::Error> {
+        flush(&mut self.connectiondump)?;
+        flush(&mut self.traces)
+    }
+}
+
+pub struct ThreaddumpAppenders<'c> {
+    threaddump: Appender<'c>,
+    threads: Appender<'c>,
+    traces: Appender<'c>,
+}
+
+impl<'c> ThreaddumpAppenders<'c> {
+    pub fn open(cnx: &'c Connection) -> Result<Self, store::error::Error> {
+        Ok(Self {
+            threaddump: appender(cnx, Tables::Threaddump)?,
+            threads: appender(cnx, Tables::ThreaddumpThreads)?,
+            traces: appender(cnx, Tables::ThreaddumpTraces)?,
+        })
+    }
+
+    pub fn flush(&mut self) -> Result<(), store::error::Error> {
+        flush(&mut self.threaddump)?;
+        flush(&mut self.threads)?;
+        flush(&mut self.traces)
+    }
+}
+
 pub fn append_cpumonitoring<'a>(
-    cnx: &Connection,
+    appenders: &mut CPUMonitoringAppenders<'_>,
     iter: impl Iterator<Item = CPUMonitoring<'a>>,
 ) -> Result<(), store::error::Error> {
-    let mut cpu_appender = cnx.appender_to_db(Tables::CPUMonitoring.as_str(), "main")?;
-    let mut trace_appender =
-        cnx.appender_to_db(Tables::CPUMonitoringStackTraces.as_str(), "main")?;
+    let CPUMonitoringAppenders {
+        cpu: cpu_appender,
+        traces: trace_appender,
+    } = appenders;
     for item in iter {
         cpu_appender.append_row((
             item.tid,
@@ -148,12 +312,14 @@ pub fn append_cpumonitoring<'a>(
 }
 
 pub fn append_cpumemstats<'a>(
-    cnx: &Connection,
+    appenders: &mut CPUMemStatsAppenders<'_>,
     iter: impl Iterator<Item = StatTable<'a>>,
 ) -> Result<(), store::error::Error> {
-    let mut linux_stat = cnx.appender_to_db(Tables::LinuxStats.as_str(), "main")?;
-    let mut windows_cpu = cnx.appender_to_db(Tables::WindowsCPUStats.as_str(), "main")?;
-    let mut windows_mem = cnx.appender_to_db(Tables::WindowsMemoryStats.as_str(), "main")?;
+    let CPUMemStatsAppenders {
+        linux_stat,
+        windows_cpu,
+        windows_mem,
+    } = appenders;
 
     for table in iter {
         match table {
@@ -201,11 +367,13 @@ pub fn append_cpumemstats<'a>(
 }
 
 pub fn append_stuckthread<'a>(
-    cnx: &Connection,
+    appenders: &mut StuckthreadAppenders<'_>,
     iter: impl Iterator<Item = Stuckthread<'a>>,
 ) -> Result<(), store::error::Error> {
-    let mut appender = cnx.appender_to_db(Tables::Stuckthread.as_str(), "main")?;
-    let mut traces_appender = cnx.appender_to_db(Tables::StuckthreadTraces.as_str(), "main")?;
+    let StuckthreadAppenders {
+        stuckthread: appender,
+        traces: traces_appender,
+    } = appenders;
     for event in iter {
         let (timestamp, tid, duration, name, request, active) = match event {
             Stuckthread::Begin {
@@ -236,13 +404,14 @@ pub fn append_stuckthread<'a>(
 }
 
 pub fn append_stuckqueries<'a>(
-    cnx: &Connection,
+    appenders: &mut StuckQueryAppenders<'_>,
     iter: impl Iterator<Item = StuckQueryTable<'a>>,
 ) -> Result<(), store::error::Error> {
-    let mut pgsql_appender = cnx.appender_to_db(Tables::StuckqueryPGSQL.as_str(), "main")?;
-    let mut mssql_appender = cnx.appender_to_db(Tables::StuckqueryMSSQL.as_str(), "main")?;
-    let mut block_appender =
-        cnx.appender_to_db(Tables::StuckqueryBlockingMSSQL.as_str(), "main")?;
+    let StuckQueryAppenders {
+        pgsql: pgsql_appender,
+        mssql: mssql_appender,
+        blocking: block_appender,
+    } = appenders;
     for result in iter {
         for query in result.queries {
             match query {
@@ -317,14 +486,15 @@ pub fn append_stuckqueries<'a>(
 }
 
 pub fn append_runningqueries<'a>(
-    cnx: &Connection,
+    appenders: &mut RunningQueryAppenders<'_>,
     iter: impl Iterator<Item = RunningQueryTable<'a>>,
 ) -> Result<(), store::error::Error> {
-    let mut pgsql_appender = cnx.appender_to_db(Tables::RunningQueryPGSQL.as_str(), "main")?;
-    let mut mssql_appender = cnx.appender_to_db(Tables::RunningQueryMSSQL.as_str(), "main")?;
-    let mut block_appender =
-        cnx.appender_to_db(Tables::RunningQueryBlockingMSSQL.as_str(), "main")?;
-    let mut spwho2_appender = cnx.appender_to_db(Tables::RunningQuerySPWho2.as_str(), "main")?;
+    let RunningQueryAppenders {
+        pgsql: pgsql_appender,
+        mssql: mssql_appender,
+        blocking: block_appender,
+        spwho2: spwho2_appender,
+    } = appenders;
     for result in iter {
         for query in result.queries {
             match query {
@@ -416,11 +586,13 @@ pub fn append_runningqueries<'a>(
 }
 
 pub fn append_connectiondump<'a>(
-    cnx: &Connection,
+    appenders: &mut ConnectionDumpAppenders<'_>,
     iter: impl Iterator<Item = ConnectionDumpEntry<'a>>,
 ) -> Result<(), store::error::Error> {
-    let mut appender = cnx.appender_to_db(Tables::ConnectionDump.as_str(), "main")?;
-    let mut traces_appender = cnx.appender_to_db(Tables::ConnectionDumpTraces.as_str(), "main")?;
+    let ConnectionDumpAppenders {
+        connectiondump: appender,
+        traces: traces_appender,
+    } = appenders;
 
     for entry in iter {
         match entry {
@@ -490,19 +662,17 @@ pub fn append_connectiondump<'a>(
 }
 
 pub fn append_healthmeter<'a>(
-    cnx: &Connection,
+    healthmeter: &mut Appender<'_>,
     iter: impl Iterator<Item = HCell<'a>>,
 ) -> Result<(), store::error::Error> {
-    let mut healthmeter = cnx.appender_to_db(Tables::HealthMeter.as_str(), "main")?;
     healthmeter.append_rows(iter.map(|c| (c.key, c.val)))?;
     Ok(())
 }
 
 pub fn append_fragmentation_ratio<'a>(
-    cnx: &Connection,
+    frag: &mut Appender<'_>,
     iter: impl Iterator<Item = FragmentationRatioTable<'a>>,
 ) -> Result<(), store::error::Error> {
-    let mut frag = cnx.appender_to_db(Tables::FragmentationRatio.as_str(), "main")?;
     for table in iter {
         for entry in table.values {
             frag.append_row((
@@ -519,12 +689,14 @@ pub fn append_fragmentation_ratio<'a>(
 }
 
 pub fn append_threaddump<'a>(
-    cnx: &Connection,
+    appenders: &mut ThreaddumpAppenders<'_>,
     iter: impl Iterator<Item = ThreadDump<'a>>,
 ) -> Result<(), store::error::Error> {
-    let mut threaddump = cnx.appender_to_db(Tables::Threaddump.as_str(), "main")?;
-    let mut threads = cnx.appender_to_db(Tables::ThreaddumpThreads.as_str(), "main")?;
-    let mut traces = cnx.appender_to_db(Tables::ThreaddumpTraces.as_str(), "main")?;
+    let ThreaddumpAppenders {
+        threaddump,
+        threads,
+        traces,
+    } = appenders;
 
     for dump in iter {
         threaddump.append_row([dump.timestamp])?;
@@ -587,10 +759,9 @@ pub fn append_threaddump<'a>(
 }
 
 pub fn append_accesslogs<'a>(
-    cnx: &Connection,
+    appender: &mut Appender<'_>,
     logs: impl Iterator<Item = AccessLog<'a>>,
 ) -> Result<(), store::error::Error> {
-    let mut appender = cnx.appender_to_db(Tables::AccessLogs.as_str(), "main")?;
     appender.append_rows(logs.map(|e| {
         (
             e.timestamp,

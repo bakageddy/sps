@@ -31,7 +31,7 @@ use crate::{
         cpumonitoring::CPUMonitoringParser, stuckquery::StuckQueryParser,
         stuckthread::StuckthreadParser, threaddump::ThreadDumpParser,
     },
-    store::{self, Store},
+    store::{self, Store, tables::Tables},
     types::{LogFiles, LogKind, ParseInt, Selection, TimestampError},
 };
 
@@ -390,6 +390,7 @@ fn parse_fragmentation_ratio_and_persist(
         .iter()
         .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
     let cnx = store.get()?;
+    let mut appender = store::appender(&cnx, Tables::FragmentationRatio)?;
     for (mmap, entry) in entries {
         info!("Parsing and Persisting: {:?}", entry.display());
         let result = FragmentationRatioParser::from_bytes_with_context(mmap.deref(), ctx.clone());
@@ -402,7 +403,7 @@ fn parse_fragmentation_ratio_and_persist(
                 },
             );
             store::append_fragmentation_ratio(
-                &cnx,
+                &mut appender,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         let _ = ctx.emit(
@@ -436,6 +437,7 @@ fn parse_fragmentation_ratio_and_persist(
             continue;
         }
     }
+    store::flush(&mut appender)?;
     Ok(())
 }
 
@@ -445,6 +447,7 @@ fn parse_stuckqueries_and_persist(entries: &[PathBuf], store: Store, ctx: Contex
         .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
 
     let cnx = store.get()?;
+    let mut appenders = store::StuckQueryAppenders::open(&cnx)?;
     for (mmap, entry) in entries {
         info!("Parsing and Persisting: {:?}", entry.display());
         let result = StuckQueryParser::from_bytes_with_context(mmap.deref(), ctx.clone());
@@ -457,7 +460,7 @@ fn parse_stuckqueries_and_persist(entries: &[PathBuf], store: Store, ctx: Contex
                 },
             );
             store::append_stuckqueries(
-                &cnx,
+                &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         let _ = ctx.emit(
@@ -491,6 +494,7 @@ fn parse_stuckqueries_and_persist(entries: &[PathBuf], store: Store, ctx: Contex
             continue;
         }
     }
+    appenders.flush()?;
     Ok(())
 }
 
@@ -504,6 +508,7 @@ pub fn parse_runningqueries_and_persist(
         .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
 
     let cnx = store.get()?;
+    let mut appenders = store::RunningQueryAppenders::open(&cnx)?;
     for (mmap, entry) in entries {
         info!("Parsing and Persisting: {:?}", entry.display());
         let result = RunningQueryParser::from_bytes_with_context(mmap.deref(), ctx.clone());
@@ -516,7 +521,7 @@ pub fn parse_runningqueries_and_persist(
                 },
             );
             store::append_runningqueries(
-                &cnx,
+                &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         if let runningquery::error::Error::TableNotFound = e {
@@ -553,6 +558,7 @@ pub fn parse_runningqueries_and_persist(
             continue;
         }
     }
+    appenders.flush()?;
     Ok(())
 }
 
@@ -568,6 +574,7 @@ where
         .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
 
     let cnx = store.get()?;
+    let mut appenders = store::CPUMonitoringAppenders::open(&cnx)?;
     for (mmap, entry) in entries {
         info!("Parsing and Persisting: {:?}", entry.display());
         let result = CPUMonitoringParser::from_bytes_with_context(mmap.deref(), ctx.clone());
@@ -580,7 +587,7 @@ where
                 },
             );
             store::append_cpumonitoring(
-                &cnx,
+                &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         let _ = ctx.emit(
@@ -614,6 +621,7 @@ where
             continue;
         }
     }
+    appenders.flush()?;
     Ok(())
 }
 
@@ -627,6 +635,7 @@ pub fn parse_cpumemstats_and_persist(
         .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
 
     let cnx = store.get()?;
+    let mut appenders = store::CPUMemStatsAppenders::open(&cnx)?;
     for (mmap, entry) in entries {
         info!("Parsing and Persisting: {:?}", entry.display());
         let parser = CPUMemStatsParser::from_bytes_with_context(mmap.deref(), ctx.clone());
@@ -639,7 +648,7 @@ pub fn parse_cpumemstats_and_persist(
                 },
             );
             store::append_cpumemstats(
-                &cnx,
+                &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         let _ = ctx.emit(
@@ -673,6 +682,7 @@ pub fn parse_cpumemstats_and_persist(
             continue;
         }
     }
+    appenders.flush()?;
     Ok(())
 }
 
@@ -686,6 +696,7 @@ pub fn parse_stuckthreads_and_persist(
         .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
 
     let cnx = store.get()?;
+    let mut appenders = store::StuckthreadAppenders::open(&cnx)?;
     for (mmap, entry) in entries {
         info!("Parsing and persisting: {:?}", entry.display());
         let parser = StuckthreadParser::from_bytes_with_context(mmap.deref(), ctx.clone());
@@ -698,7 +709,7 @@ pub fn parse_stuckthreads_and_persist(
                 },
             );
             store::append_stuckthread(
-                &cnx,
+                &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         let _ = ctx.emit(
@@ -732,6 +743,7 @@ pub fn parse_stuckthreads_and_persist(
             continue;
         }
     }
+    appenders.flush()?;
     Ok(())
 }
 
@@ -740,6 +752,7 @@ fn parse_connectiondump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
         .iter()
         .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
     let cnx = store.get()?;
+    let mut appenders = store::ConnectionDumpAppenders::open(&cnx)?;
     for (mmap, entry) in entries {
         info!("Parsing and persisting: {:?}", entry.display());
         let parser = ConnectionDumpParser::from_bytes_with_context(mmap.deref(), ctx.clone());
@@ -753,7 +766,7 @@ fn parse_connectiondump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
                 },
             );
             store::append_connectiondump(
-                &cnx,
+                &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         if let crate::parser::connectiondump::error::Error::UnrecognizedConnectionDumpEntry(_) = e {
@@ -788,6 +801,7 @@ fn parse_connectiondump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
             continue;
         }
     }
+    appenders.flush()?;
     Ok(())
 }
 
@@ -796,6 +810,7 @@ pub fn parse_threaddump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
         .iter()
         .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
     let cnx = store.get()?;
+    let mut appenders = store::ThreaddumpAppenders::open(&cnx)?;
 
     for (mmap, entry) in entries {
         info!("Parsing and persisting: {:?}", entry.display());
@@ -809,7 +824,7 @@ pub fn parse_threaddump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
                 },
             );
             store::append_threaddump(
-                &cnx,
+                &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         let _ = ctx.emit(
@@ -843,6 +858,7 @@ pub fn parse_threaddump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
             continue;
         }
     }
+    appenders.flush()?;
     Ok(())
 }
 
@@ -851,6 +867,7 @@ pub fn parse_accesslogs_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
         .iter()
         .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
     let cnx = store.get()?;
+    let mut appender = store::appender(&cnx, Tables::AccessLogs)?;
     for (mmap, entry) in entries {
         info!("Parsing and persisting {:?}", entry.display());
         let parser = AccessLogParser::from_bytes_with_context(mmap.deref(), ctx.clone());
@@ -864,7 +881,7 @@ pub fn parse_accesslogs_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
             );
 
             store::append_accesslogs(
-                &cnx,
+                &mut appender,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         let _ = ctx.emit(
@@ -898,6 +915,7 @@ pub fn parse_accesslogs_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
             continue;
         }
     }
+    store::flush(&mut appender)?;
     Ok(())
 }
 
@@ -910,6 +928,7 @@ pub fn parse_healthmeter_and_persist(
         .iter()
         .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
     let cnx = store.get()?;
+    let mut appender = store::appender(&cnx, Tables::HealthMeter)?;
     for (mmap, entry) in entries {
         info!("Parsing and persisting: {:?}", entry.display());
         let parser = HealthMeterParser::try_from(mmap.deref());
@@ -926,7 +945,7 @@ pub fn parse_healthmeter_and_persist(
             }
 
             store::append_healthmeter(
-                &cnx,
+                &mut appender,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         if let healthmeter::error::Error::InvalidKey = e {
@@ -968,6 +987,7 @@ pub fn parse_healthmeter_and_persist(
             continue;
         }
     }
+    store::flush(&mut appender)?;
     Ok(())
 }
 
