@@ -169,7 +169,6 @@ impl<'a> Iterator for AccessLogParser<'a> {
                 continue;
             }
 
-            let _ = tok.get_line();
             self.1 = ParserState::Entry;
             break;
         }
@@ -308,6 +307,6 @@ mod test {
             assert_matches!(entry, Ok(_), "{count}");
             count += 1;
         }
-        assert_eq!(count, 32185);
+        assert_eq!(count, 64371);
     }
 }

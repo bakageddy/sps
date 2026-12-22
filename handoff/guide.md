@@ -191,8 +191,18 @@ test per parser.
 
 ## Repository layout
 
-The app lives in `sps/` with an older Rust-only project in `old/` at the repo
-root. Planned: remove `old/` and make the app folder the root; see the
-proposal in the session (merge the two `.gitignore`s, move
-`sps/.github/workflows/ci.yml` to the root `.github`, drop the template
-`sps/README.md`, strip the `sps/` prefixes from `release.yml`).
+Done on 2026-12-22: the old Rust-only project (`old/`) is removed and the app
+is the repo root (`src/`, `src-tauri/`, `package.json` at the top). The two
+`.gitignore` files are merged, the template README is gone, and the
+workflows no longer use `sps/` paths.
+
+- `.github/workflows/ci.yml` runs on **every push to any branch** and on PRs:
+  svelte-check + vite build, `cargo fmt --check` + clippy + `cargo test`,
+  a schema.sql check (applies, idempotent, every `Tables` name exists), then
+  linux and macOS bundles as artifacts. Switched from npm to pnpm (the repo
+  has no package-lock.json). Expect the first runs to fail on fmt/clippy or
+  tests: nothing had compiled when it was turned on.
+- `.github/workflows/release.yml` alone builds and publishes tags
+  (`git tag vYYYY.MM.DD && git push origin vYYYY.MM.DD`).
+- On the Linux machine, the old checkout leaves untracked leftovers in `old/`
+  and `sps/` (node_modules, .svelte-kit, build): safe to delete by hand.

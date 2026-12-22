@@ -1,4 +1,14 @@
-/target
+# build output
+/src-tauri/target
+/build
+/.svelte-kit
+/package
+node_modules
+vite.config.js.timestamp-*
+vite.config.ts.timestamp-*
+
+# test resources (real log bundles)
+/src-tauri/test
 
 # ignore sensitive logs
 stuckthreads*.txt
@@ -17,23 +27,20 @@ Reindex_log_*.txt
 MissingIndexLog*.txt
 TableDataCount.html
 accesslogslowips*.txt
+access_log*.txt
 pgsql
-
-.vscode
-# sample/*.txt
 output.*
 
-# Ignore analysis databases
+# analysis databases
 *.db
+*.duckdb
+*.wal
 *-journal
 *-shm
 
-# Ignore Test related resources
-/test
-
-
-# Added by cargo
-#
-# already existing elements were commented out
-
-#/target
+# environment and editors
+.env
+.env.*
+!.env.example
+.DS_Store
+.vscode

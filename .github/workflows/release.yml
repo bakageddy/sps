@@ -64,13 +64,10 @@ jobs:
         with:
           version: 11
 
-      # The app lives in the sps/ subdirectory of the repo, so every
-      # path-sensitive step below must point there explicitly.
       - uses: actions/setup-node@v4
         with:
           node-version: latest
           cache: pnpm
-          cache-dependency-path: sps/pnpm-lock.yaml
 
       - uses: dtolnay/rust-toolchain@stable
 
@@ -78,7 +75,7 @@ jobs:
       # separate — see the design notes for the E0463 this prevents.
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: sps/src-tauri
+          workspaces: src-tauri
           key: ${{ matrix.platform }}
 
       - name: install linux system deps
@@ -88,7 +85,6 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
 
       - run: pnpm install --frozen-lockfile
-        working-directory: sps
 
       # macOS/Windows: tauri-action builds AND uploads straight into the
       # tag's release (their filenames never collide across jobs).
@@ -97,7 +93,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
-          projectPath: sps
           tagName: ${{ github.ref_name }}
           releaseName: sps ${{ github.ref_name }}
           releaseBody: See the commits since the previous tag for what changed.
@@ -111,7 +106,6 @@ jobs:
       - uses: tauri-apps/tauri-action@v0
         if: startsWith(matrix.platform, 'ubuntu')
         with:
-          projectPath: sps
           args: --bundles ${{ matrix.bundles }}
 
       - name: upload linux bundles (distro-suffixed)
@@ -124,8 +118,8 @@ jobs:
           set -e
           shopt -s nullglob
           mkdir -p out
-          for f in sps/src-tauri/target/release/bundle/deb/*.deb \
-                   sps/src-tauri/target/release/bundle/appimage/*.AppImage; do
+          for f in src-tauri/target/release/bundle/deb/*.deb \
+                   src-tauri/target/release/bundle/appimage/*.AppImage; do
             base="$(basename "$f")"
             cp "$f" "out/${base%.*}_${{ matrix.platform }}.${base##*.}"
           done
@@ -152,10 +146,10 @@ jobs:
       - name: install pnpm + frontend deps
         run: |
           npm install -g pnpm@11
-          pnpm --dir sps install --frozen-lockfile
+          pnpm install --frozen-lockfile
 
       - name: build rpm
-        run: pnpm --dir sps tauri build --bundles rpm
+        run: pnpm tauri build --bundles rpm
 
       - name: upload fedora rpm (suffixed)
         env:
@@ -171,7 +165,7 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE" || true
           shopt -s nullglob
           mkdir -p out
-          for f in sps/src-tauri/target/release/bundle/rpm/*.rpm; do
+          for f in src-tauri/target/release/bundle/rpm/*.rpm; do
             base="$(basename "$f")"
             cp "$f" "out/${base%.rpm}_fedora-42.rpm"
           done
