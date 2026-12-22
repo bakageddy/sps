@@ -1,11 +1,10 @@
 use self::error::Error;
-use crate::parser::tokenizer::Parser;
+use crate::parser::tokenizer::{self, Parser};
 use crate::parser::{Context, tokenizer::Tokenizer};
 use crate::util;
 use duckdb::ToSql;
 use std::borrow::Cow;
 use std::hint::cold_path;
-use std::net::Ipv4Addr;
 use std::str::{FromStr, Utf8Error};
 use time::format_description::BorrowedFormatItem;
 use time::macros::format_description;
@@ -144,8 +143,13 @@ impl<'a> AccessLogParser<'a> {
         Self(data, ParserState::Initial, ctx)
     }
 
+    pub fn from_bytes(data: &'a [u8]) -> Result<Self, Utf8Error> {
+        let data = tokenizer::from_utf8(data)?;
+        Ok(Self::with_context(data, Context::EMPTY))
+    }
+
     pub fn from_bytes_with_context(data: &'a [u8], ctx: Context) -> Result<Self, Utf8Error> {
-        let data = std::str::from_utf8(data)?;
+        let data = tokenizer::from_utf8(data)?;
         Ok(Self::with_context(data, ctx))
     }
 }
@@ -194,8 +198,8 @@ impl<'a> Parser<'a> for AccessLog<'a> {
         Self::Context: Clone,
     {
         let mut tok = Tokenizer::new(data);
-        let date = tok.take_until_fallible(" ")?;
-        let time = tok.take_until_fallible(" ")?;
+        let date = tok.take_until_space()?;
+        let time = tok.take_until_space()?;
         let timestamp = util::unix_timestamp_millis(
             time,
             date,
@@ -203,24 +207,23 @@ impl<'a> Parser<'a> for AccessLog<'a> {
             ACCESS_LOG_DATE_FORMAT,
             ctx.zone,
         )?;
-        let user = tok.take_until_fallible(" ")?;
+        let user = tok.take_until_space()?;
         let user = if user == "null" || user.is_empty() {
             None
         } else {
             Some(user.parse::<u64>()?)
         };
-        let span_ms = tok.take_until_fallible(" ")?.parse::<f32>()?;
-        let span_ms = (span_ms * 1000.0f32).trunc() as u64;
-        let method = tok.take_until_fallible(" ")?.parse::<HttpMethod>()?;
+        let span_ms = parse_seconds_as_millis(tok.take_until_space()?)?;
+        let method = tok.take_until_space()?.parse::<HttpMethod>()?;
         let encoding = tok.take_within("\"", "\"")?.parse::<Encoding>()?;
         tok.skip_whitespace();
-        let status_code = tok.take_until_fallible(" ")?.parse::<u16>()?;
-        let uri = tok.take_until_fallible(" ")?.into();
+        let status_code = tok.take_until_space()?.parse::<u16>()?;
+        let uri = tok.take_until_space()?.into();
 
-        let client_ip = tok.take_until_fallible(" ")?.parse::<Ipv4Addr>()?.to_bits();
-        let server_ip = tok.take_until_fallible(" ")?.parse::<Ipv4Addr>()?.to_bits();
+        let client_ip = parse_ipv4(tok.take_until_space()?)?;
+        let server_ip = parse_ipv4(tok.take_until_space()?)?;
         tok.skip_whitespace();
-        let sent_bytes = tok.take_until_fallible(" ")?.trim();
+        let sent_bytes = tok.take_until_space()?.trim();
         let sent_bytes = if sent_bytes == "-" {
             cold_path();
             None
@@ -257,9 +260,75 @@ impl<'a> Parser<'a> for AccessLog<'a> {
     }
 }
 
+/// Logged seconds, such as `12.8900`, to whole milliseconds (`12890`).
+/// Digits past the third decimal are truncated. Integer arithmetic only, so
+/// it is exact where the old `f32` path was not (`0.29` gave 289).
+///
+/// No branch depends on a digit: every byte is folded in and a bad byte only
+/// sets a flag, checked once at the end. The loops still branch on length.
+fn parse_seconds_as_millis(text: &str) -> Result<u64, Error> {
+    let bytes = text.as_bytes();
+    let (whole, fraction) = match memchr::memchr(b'.', bytes) {
+        Some(dot) => (&bytes[..dot], &bytes[dot + 1..]),
+        None => (bytes, &[][..]),
+    };
+
+    // More than 15 digits of seconds would overflow once multiplied by 1000.
+    let mut bad = whole.is_empty() | (whole.len() > 15);
+    let mut seconds: u64 = 0;
+    for &b in whole {
+        let digit = b.wrapping_sub(b'0');
+        bad |= digit > 9;
+        seconds = seconds.wrapping_mul(10).wrapping_add(u64::from(digit));
+    }
+
+    for &b in fraction {
+        bad |= b.wrapping_sub(b'0') > 9;
+    }
+    // The first three decimals, padded with '0' when there are fewer.
+    let mut millis = [b'0'; 3];
+    let kept = fraction.len().min(3);
+    millis[..kept].copy_from_slice(&fraction[..kept]);
+    let millis = u64::from(millis[0].wrapping_sub(b'0')) * 100
+        + u64::from(millis[1].wrapping_sub(b'0')) * 10
+        + u64::from(millis[2].wrapping_sub(b'0'));
+
+    if bad {
+        cold_path();
+        return Err(Error::InvalidTimeElapsed(text.to_owned()));
+    }
+    Ok(seconds * 1000 + millis)
+}
+
+/// A dotted IPv4 address to the same u32 as `Ipv4Addr::to_bits` (first
+/// octet in the high byte). Like `parse_seconds_as_millis`, no branch depends
+/// on a digit; a bad byte, an empty or over-long octet, an octet above 255 or
+/// a count other than four only sets a flag.
+fn parse_ipv4(text: &str) -> Result<u32, Error> {
+    let mut ip: u32 = 0;
+    let mut octets = 0u32;
+    let mut bad = false;
+    for octet in text.as_bytes().split(|&b| b == b'.') {
+        let mut value: u32 = 0;
+        for &b in octet {
+            let digit = b.wrapping_sub(b'0');
+            bad |= digit > 9;
+            value = value.wrapping_mul(10).wrapping_add(u32::from(digit));
+        }
+        bad |= octet.is_empty() | (octet.len() > 3) | (value > 255);
+        ip = (ip << 8) | (value & 0xff);
+        octets += 1;
+    }
+    bad |= octets != 4;
+
+    if bad {
+        cold_path();
+        return Err(Error::InvalidIPAddr(text.to_owned()));
+    }
+    Ok(ip)
+}
+
 pub mod error {
-    use std::net::AddrParseError;
-    use std::num::ParseFloatError;
     use std::num::ParseIntError;
 
     use crate::{parser::tokenizer, types};
@@ -275,8 +344,8 @@ pub mod error {
         #[error("Invalid UserID/Integer: {0}")]
         InvalidID(#[from] ParseIntError),
 
-        #[error("Invalid TimeElapsed/Float: {0}")]
-        InvalidTimeElapsed(#[from] ParseFloatError),
+        #[error("Invalid TimeElapsed (seconds): {0}")]
+        InvalidTimeElapsed(String),
 
         #[error("Invalid HTTP Method: {0}")]
         InvalidHttpMethod(String),
@@ -285,7 +354,7 @@ pub mod error {
         InvalidEncoding(String),
 
         #[error("Invalid IP address: {0}")]
-        InvalidIPAddr(#[from] AddrParseError),
+        InvalidIPAddr(String),
     }
 }
 

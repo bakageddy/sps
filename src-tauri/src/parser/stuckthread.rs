@@ -85,7 +85,7 @@ impl<'a> Iterator for StuckthreadParser<'a> {
 impl<'a> TryFrom<&'a [u8]> for StuckthreadParser<'a> {
     type Error = Utf8Error;
     fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
-        let value = std::str::from_utf8(value)?;
+        let value = crate::parser::tokenizer::from_utf8(value)?;
         Ok(Self::new(value))
     }
 }
@@ -101,7 +101,7 @@ impl<'a> StuckthreadParser<'a> {
     }
 
     pub fn from_bytes_with_context(data: &'a [u8], ctx: Context) -> Result<Self, Utf8Error> {
-        let data = std::str::from_utf8(data)?;
+        let data = crate::parser::tokenizer::from_utf8(data)?;
         Ok(Self::with_context(data, ctx))
     }
 
@@ -121,9 +121,7 @@ impl<'a> StuckthreadParser<'a> {
             offset,
         )?;
 
-        let _ = tok.take_until("::").ok_or_else(|| {
-            Error::InvalidFormat(tokenizer::error::Error::DelimiterNotFound("::".to_string()))
-        })?;
+        tok.take_until_fallible("::")?;
 
         let name = tok.take_within("[", "]")?.trim().into();
         let tid = tok.take_within("[", "]")?.trim().parse()?;

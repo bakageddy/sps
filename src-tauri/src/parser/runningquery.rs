@@ -175,7 +175,7 @@ impl<'a> RunningQueryParser<'a> {
     }
 
     pub fn from_bytes_with_context(data: &'a [u8], ctx: Context) -> Result<Self, Utf8Error> {
-        let data = std::str::from_utf8(data)?;
+        let data = crate::parser::tokenizer::from_utf8(data)?;
         Ok(Self::with_context(data, ctx))
     }
 
@@ -200,7 +200,7 @@ impl<'a> TryFrom<&'a [u8]> for RunningQueryParser<'a> {
     type Error = Utf8Error;
 
     fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
-        let data = std::str::from_utf8(value)?;
+        let data = crate::parser::tokenizer::from_utf8(value)?;
         Ok(Self::new(data))
     }
 }

@@ -19,71 +19,66 @@ const CPU_MONITORING_DATE_FORMAT: &[BorrowedFormatItem] =
 #[derive(Debug)]
 pub struct CPUMonitoringParser<'a>(&'a str, ParserState, Context);
 
-// FIXME: when we return Some(Err(e)), call tok.remaining()
 impl<'a> Iterator for CPUMonitoringParser<'a> {
     type Item = Result<CPUMonitoring<'a>, Error>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.0 = self.0.trim_start();
-        if self.0.is_empty() {
-            return None;
-        }
         let mut tok = Tokenizer::new(self.0);
-        let mut utc = None;
+        tok.skip_whitespace();
+        if tok.is_empty() {
+            return None;
+        }
 
+        // An entry starts with a `[time] [date]` line followed by a `Thread`
+        // line. Recognising it takes two lines of lookahead, so the timestamp
+        // line is consumed here rather than peeked.
+        self.1 = ParserState::Initial;
+        let mut timestamp = "";
         while let Some(line) = tok.get_line() {
-            if line.starts_with("[") {
-                if let Some(next) = tok.peek_line()
-                    && next.starts_with("Thread")
-                {
-                    utc = Some(line);
-                    self.1 = ParserState::EntryHeader;
-                    break;
-                } else {
-                    continue;
-                }
+            if line.starts_with('[')
+                && tok
+                    .peek_line()
+                    .is_some_and(|next| next.starts_with("Thread"))
+            {
+                timestamp = line;
+                self.1 = ParserState::Header;
+                break;
             }
         }
 
-        if !matches!(self.1, ParserState::EntryHeader) {
+        if let ParserState::Initial = self.1 {
             self.0 = tok.remaining();
             return None;
         }
 
-        let utc = if let Some(line) = utc {
-            match Self::parse_timestamp(line, self.2.zone) {
-                Ok(t) => t,
-                Err(e) => {
-                    self.0 = tok.remaining();
-                    return Some(Err(e));
-                }
-            }
-        } else {
-            self.0 = tok.remaining();
-            return None;
-        };
-
-        let (tid, cpu, name, state) = match Self::parse_header(&mut tok) {
-            Ok(x) => x,
+        let timestamp = match Self::parse_timestamp(timestamp, self.2.zone) {
+            Ok(timestamp) => timestamp,
             Err(e) => {
                 self.0 = tok.remaining();
                 return Some(Err(e));
             }
         };
 
-        self.1 = ParserState::EntryTrace;
+        let header = match Self::parse_header(&mut tok) {
+            Ok(header) => header,
+            Err(e) => {
+                self.0 = tok.remaining();
+                return Some(Err(e));
+            }
+        };
 
         let mut frames = Vec::new();
         while let Some(line) = tok.peek_line()
-            && !line.trim().is_empty()
             && line.trim_start().starts_with("at")
         {
-            let frame = Frame::parse(line);
-            if let Err(e) = frame {
-                return Some(Err(e));
+            match Frame::parse(line) {
+                Ok(frame) => frames.push(frame),
+                Err(e) => {
+                    self.0 = tok.remaining();
+                    return Some(Err(e));
+                }
             }
-            frames.push(frame.unwrap());
-            tok.get_line();
+            let _ = tok.get_line();
         }
 
         let trace = if frames.is_empty() {
@@ -94,11 +89,11 @@ impl<'a> Iterator for CPUMonitoringParser<'a> {
 
         self.0 = tok.remaining();
         Some(Ok(CPUMonitoring {
-            timestamp: utc,
-            tid,
-            usage: cpu,
-            name,
-            state,
+            timestamp,
+            tid: header.tid,
+            usage: header.usage,
+            name: header.name,
+            state: header.state,
             trace,
         }))
     }
@@ -106,14 +101,7 @@ impl<'a> Iterator for CPUMonitoringParser<'a> {
 
 impl<'a> CPUMonitoringParser<'a> {
     pub fn new(data: &'a str) -> Self {
-        Self(
-            data,
-            ParserState::Initial,
-            Context {
-                zone: None,
-                handle: None,
-            },
-        )
+        Self(data, ParserState::Initial, Context::EMPTY)
     }
 
     pub fn with_context(data: &'a str, ctx: Context) -> Self {
@@ -121,7 +109,7 @@ impl<'a> CPUMonitoringParser<'a> {
     }
 
     pub fn from_bytes_with_context(data: &'a [u8], ctx: Context) -> Result<Self, Utf8Error> {
-        let data = std::str::from_utf8(data)?;
+        let data = crate::parser::tokenizer::from_utf8(data)?;
         Ok(Self::with_context(data, ctx))
     }
 
@@ -139,16 +127,14 @@ impl<'a> CPUMonitoringParser<'a> {
         Ok(timestamp)
     }
 
-    pub fn parse_header<'b>(
-        tok: &mut Tokenizer<'b>,
-    ) -> Result<(u64, f32, Option<Cow<'b, str>>, State), Error> {
+    pub fn parse_header<'b>(tok: &mut Tokenizer<'b>) -> Result<Header<'b>, Error> {
         tok.expect("Thread Info:")?;
         tok.expect("Thread Id :")?;
         tok.skip_whitespace();
         let tid = tok.take_until_fallible(",")?.parse()?;
         tok.skip_whitespace();
         tok.expect("has CPU usage :")?;
-        let cpu = tok.take_until_fallible("\n")?.trim().parse()?;
+        let usage = tok.take_until_fallible("\n")?.trim().parse()?;
         tok.expect("Thread Name:")?;
         let name = tok.take_until_fallible(",")?.trim();
         let name = if name.is_empty() {
@@ -162,7 +148,12 @@ impl<'a> CPUMonitoringParser<'a> {
         let state = tok.take_until_fallible("\n")?.trim();
         let state = State::from(state);
 
-        Ok((tid, cpu, name, state))
+        Ok(Header {
+            tid,
+            usage,
+            name,
+            state,
+        })
     }
 }
 
@@ -170,7 +161,7 @@ impl<'a> TryFrom<&'a [u8]> for CPUMonitoringParser<'a> {
     type Error = std::str::Utf8Error;
 
     fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
-        let value = std::str::from_utf8(value)?;
+        let value = crate::parser::tokenizer::from_utf8(value)?;
         Ok(Self::new(value))
     }
 }
@@ -178,8 +169,16 @@ impl<'a> TryFrom<&'a [u8]> for CPUMonitoringParser<'a> {
 #[derive(Debug)]
 enum ParserState {
     Initial,
-    EntryHeader,
-    EntryTrace,
+    Header,
+}
+
+/// The `Thread Info` / `Thread Name` lines of an entry.
+#[derive(Debug)]
+pub struct Header<'a> {
+    pub tid: u64,
+    pub usage: f32,
+    pub name: Option<Cow<'a, str>>,
+    pub state: State,
 }
 
 #[derive(Debug)]
@@ -194,24 +193,6 @@ pub struct CPUMonitoring<'a> {
 
 #[derive(Debug)]
 pub struct CPUTrace<'a>(pub Vec<Frame<'a>>);
-
-impl<'a> Parser<'a> for CPUTrace<'a> {
-    type Error = Error;
-    type Context = ();
-
-    fn parse_with(data: &'a str, _ctx: &Self::Context) -> Result<Self, Self::Error>
-    where
-        Self: Sized,
-    {
-        let mut tok = Tokenizer::new(data);
-        let mut frames = Vec::new();
-        while let Some(line) = tok.get_line() {
-            let frame = Frame::parse(line)?;
-            frames.push(frame);
-        }
-        Ok(CPUTrace(frames))
-    }
-}
 
 #[derive(Debug)]
 pub struct Frame<'a> {
@@ -228,16 +209,10 @@ impl<'a> Parser<'a> for Frame<'a> {
     fn parse_with(data: &'a str, _ctx: &Self::Context) -> Result<Self, Self::Error> {
         let mut tok = Tokenizer::new(data);
         tok.skip_whitespace();
-        tok.expect("at").map_err(Error::InvalidFormat)?;
+        tok.expect("at")?;
         tok.skip_whitespace();
-        let method = tok
-            .take_until_exclusive("(")
-            .map_err(Error::InvalidFormat)?
-            .into();
-        let source = tok
-            .take_within("(", ")")
-            .map_err(Error::InvalidFormat)?
-            .into();
+        let method = tok.take_until_exclusive("(")?.into();
+        let source = tok.take_within("(", ")")?.into();
         Ok(Frame { method, source })
     }
 }
@@ -263,7 +238,7 @@ impl From<&str> for State {
             "TIMED_WAITING" => Self::TimedWaiting,
             "TERMINATED" => Self::Terminated,
             e => {
-                warn!("Unknow state: {e}");
+                warn!("Unknown state: {e}");
                 Self::Unknown
             }
         }
@@ -271,7 +246,7 @@ impl From<&str> for State {
 }
 
 impl State {
-    pub fn into_str(&self) -> &'static str {
+    pub fn as_str(&self) -> &'static str {
         match self {
             Self::New => "NEW",
             Self::Runnable => "RUNNABLE",

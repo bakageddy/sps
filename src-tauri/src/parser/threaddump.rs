@@ -118,7 +118,7 @@ impl<'a> ThreadDumpParser<'a> {
     }
 
     pub fn from_bytes_with_context(data: &'a [u8], ctx: Context) -> Result<Self, Utf8Error> {
-        let data = std::str::from_utf8(data)?;
+        let data = crate::parser::tokenizer::from_utf8(data)?;
         Ok(Self::with_context(data, ctx))
     }
 
@@ -126,7 +126,7 @@ impl<'a> ThreadDumpParser<'a> {
         let name = tok.take_within("\"", "\"")?.into();
         tok.skip_whitespace();
         tok.expect("Id=")?;
-        let tid = tok.take_until_fallible(" ")?.parse()?;
+        let tid = tok.take_until_space()?.parse()?;
         let state = Self::parse_thread_state(&mut *tok)?;
 
         tok.skip_whitespace();
@@ -214,11 +214,11 @@ impl<'a> ThreadDumpParser<'a> {
             if tok.peek("LockName:") {
                 tok.expect("LockName:")?;
                 tok.skip_whitespace();
-                let lockname = tok.take_until_fallible(" ")?.into();
+                let lockname = tok.take_until_space()?.into();
                 tok.skip_whitespace();
                 tok.expect("Owner Id:")?;
                 tok.skip_whitespace();
-                let owner_id = tok.take_until_fallible(" ")?.parse()?;
+                let owner_id = tok.take_until_space()?.parse()?;
                 tok.skip_whitespace();
                 tok.expect("Owner Name:")?;
                 tok.skip_whitespace();
@@ -246,11 +246,11 @@ impl<'a> ThreadDumpParser<'a> {
             tok.skip_whitespace();
             tok.expect("LockName:")?;
             tok.skip_whitespace();
-            let lock = tok.take_until_fallible(" ")?.into();
+            let lock = tok.take_until_space()?.into();
             tok.skip_whitespace();
             tok.expect("Owner Id:")?;
             tok.skip_whitespace();
-            let owner = tok.take_until_fallible(" ")?.parse()?;
+            let owner = tok.take_until_space()?.parse()?;
             tok.skip_whitespace();
             tok.expect("Owner Name:")?;
             tok.skip_whitespace();
@@ -272,7 +272,7 @@ impl<'a> TryFrom<&'a [u8]> for ThreadDumpParser<'a> {
     type Error = Utf8Error;
 
     fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
-        let data = std::str::from_utf8(value)?;
+        let data = crate::parser::tokenizer::from_utf8(value)?;
         Ok(Self::new(data))
     }
 }

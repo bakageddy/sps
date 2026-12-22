@@ -1,7 +1,4 @@
-use crate::{
-    parser::{Context, tokenizer},
-    util,
-};
+use crate::{parser::Context, util};
 use duckdb::types::{FromSql, FromSqlError};
 use error::Error;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -107,7 +104,7 @@ impl<'a> ConnectionDumpParser<'a> {
     }
 
     pub fn from_bytes_with_context(data: &'a [u8], ctx: Context) -> Result<Self, Utf8Error> {
-        let data = std::str::from_utf8(data)?;
+        let data = crate::parser::tokenizer::from_utf8(data)?;
         Ok(Self::with_context(data, ctx))
     }
 
@@ -153,12 +150,8 @@ impl<'a> ConnectionDumpParser<'a> {
         } else if tok.peek(Self::SKIPPING_CAUSE_PREAMBLE) {
             tok.expect(Self::SKIPPING_CAUSE_PREAMBLE)?;
             let (timestamp, tid) = Self::parse_header(header, zone)?;
-            tok.take_until(".").ok_or_else(|| {
-                Error::InvalidFormat(tokenizer::error::Error::DelimiterNotFound(".".to_owned()))
-            })?;
-            tok.take_until(":").ok_or_else(|| {
-                Error::InvalidFormat(tokenizer::error::Error::DelimiterNotFound(".".to_owned()))
-            })?;
+            tok.take_until_fallible(".")?;
+            tok.take_until_fallible(":")?;
             tok.skip_whitespace();
             let cause = tok.remaining().trim().parse()?;
             Ok(ConnectionDumpEntry::Signal(Signal {
@@ -173,23 +166,11 @@ impl<'a> ConnectionDumpParser<'a> {
             let (timestamp, tid) = Self::parse_header(header, zone)?;
             tok.skip_whitespace();
             tok.expect("used_connections:")?;
-            let used = tok
-                .take_until(",")
-                .ok_or_else(|| {
-                    Error::InvalidFormat(tokenizer::error::Error::DelimiterNotFound(",".to_owned()))
-                })?
-                .trim()
-                .parse()?;
+            let used = tok.take_until_fallible(",")?.trim().parse()?;
 
             tok.skip_whitespace();
             tok.expect("free_connections:")?;
-            let free = tok
-                .take_until(",")
-                .ok_or_else(|| {
-                    Error::InvalidFormat(tokenizer::error::Error::DelimiterNotFound(",".to_owned()))
-                })?
-                .trim()
-                .parse()?;
+            let free = tok.take_until_fallible(",")?.trim().parse()?;
 
             tok.skip_whitespace();
             tok.expect("max_connections:")?;
@@ -224,7 +205,7 @@ impl<'a> TryFrom<&'a [u8]> for ConnectionDumpParser<'a> {
     type Error = Utf8Error;
 
     fn try_from(value: &'a [u8]) -> Result<Self, Self::Error> {
-        let result = std::str::from_utf8(value)?;
+        let result = crate::parser::tokenizer::from_utf8(value)?;
         Ok(Self::new(result))
     }
 }

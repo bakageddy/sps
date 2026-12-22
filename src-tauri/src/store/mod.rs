@@ -115,7 +115,7 @@ pub fn append_cpumonitoring<'a>(
             item.tid,
             item.timestamp,
             item.usage,
-            item.state.into_str(),
+            item.state.as_str(),
             item.name,
         ))?;
 

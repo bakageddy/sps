@@ -1,5 +1,19 @@
 use crate::parser::tokenizer::error::Error;
+use std::hint::cold_path;
 use std::str::Utf8Error;
+
+/// UTF-8 validation with simdutf8's SIMD validator. On invalid input it
+/// validates again with std, only to return std's `Utf8Error` (with its
+/// position), so callers keep the std error type.
+pub fn from_utf8(data: &[u8]) -> Result<&str, Utf8Error> {
+    match simdutf8::basic::from_utf8(data) {
+        Ok(text) => Ok(text),
+        Err(_) => {
+            cold_path();
+            std::str::from_utf8(data)
+        }
+    }
+}
 
 pub trait Parser<'a>: Sized {
     type Context;
@@ -25,7 +39,7 @@ impl<'a> Tokenizer<'a> {
     }
 
     pub fn from_bytes(data: &'a [u8]) -> Result<Self, Utf8Error> {
-        let parsed = str::from_utf8(data)?;
+        let parsed = from_utf8(data)?;
         Ok(Self(parsed))
     }
 
@@ -68,6 +82,17 @@ impl<'a> Tokenizer<'a> {
         };
 
         self.0 = rest;
+        Ok(data)
+    }
+
+    /// `take_until_fallible(" ")`, searching for the byte with memchr.
+    pub fn take_until_space(&mut self) -> Result<&'a str, Error> {
+        let Some(idx) = memchr::memchr(b' ', self.0.as_bytes()) else {
+            return Err(Error::DelimiterNotFound(" ".to_owned()));
+        };
+        // NOTE: ' ' is ASCII, so idx and idx + 1 are char boundaries.
+        let data = &self.0[..idx];
+        self.0 = &self.0[idx + 1..];
         Ok(data)
     }
 

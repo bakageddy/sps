@@ -14,6 +14,7 @@ use crate::{
 };
 #[cfg(unix)]
 use memmap2::Advice;
+use rayon::{iter::ParallelIterator, slice::ParallelSlice};
 use std::{
     fs,
     ops::Deref,
@@ -288,48 +289,17 @@ where
             result
         });
 
-        let len = stuckthreads.len();
-        if len <= 2 {
-            s.spawn(|| -> Result<()> {
-                let result =
-                    parse_stuckthreads_and_persist(&stuckthreads, store.clone(), ctx.clone());
-                if let Err(ref e) = result {
-                    warn!("Error during parsing/persisting: {e}");
-                }
-                result
-            });
-        } else {
-            for chunk in stuckthreads.chunks(len) {
-                s.spawn(|| -> Result<()> {
-                    let result = parse_stuckthreads_and_persist(chunk, store.clone(), ctx.clone());
-                    if let Err(ref e) = result {
-                        warn!("Error during parsing/persisting: {e}");
-                    }
-                    result
-                });
-            }
-        }
+        s.spawn(|| {
+            persist_in_parallel(&stuckthreads, |chunk| {
+                parse_stuckthreads_and_persist(chunk, store.clone(), ctx.clone())
+            })
+        });
 
-        let len = threaddump.len();
-        if len <= 2 {
-            s.spawn(|| -> Result<()> {
-                let result = parse_threaddump_and_persist(&threaddump, store.clone(), ctx.clone());
-                if let Err(ref e) = result {
-                    warn!("Error during parsing/persisting: {e}");
-                }
-                result
-            });
-        } else {
-            for chunk in threaddump.chunks(len / 2) {
-                s.spawn(|| -> Result<()> {
-                    let result = parse_threaddump_and_persist(chunk, store.clone(), ctx.clone());
-                    if let Err(ref e) = result {
-                        warn!("Error during parsing/persisting: {e}");
-                    }
-                    result
-                });
-            }
-        }
+        s.spawn(|| {
+            persist_in_parallel(&threaddump, |chunk| {
+                parse_threaddump_and_persist(chunk, store.clone(), ctx.clone())
+            })
+        });
 
         let _ = s.spawn(|| -> Result<()> {
             let result = parse_stuckqueries_and_persist(&stuckqueries, store.clone(), ctx.clone());
@@ -348,28 +318,11 @@ where
             result
         });
 
-        let len = connectiondump.len();
-        if len <= 2 {
-            s.spawn(|| -> Result<()> {
-                let result =
-                    parse_connectiondump_and_persist(&connectiondump, store.clone(), ctx.clone());
-                if let Err(ref e) = result {
-                    warn!("Error during parsing/persisting: {e}");
-                }
-                result
-            });
-        } else {
-            for chunk in connectiondump.chunks(len / 2) {
-                s.spawn(|| -> Result<()> {
-                    let result =
-                        parse_connectiondump_and_persist(chunk, store.clone(), ctx.clone());
-                    if let Err(ref e) = result {
-                        warn!("Error during parsing/persisting: {e}");
-                    }
-                    result
-                });
-            }
-        }
+        s.spawn(|| {
+            persist_in_parallel(&connectiondump, |chunk| {
+                parse_connectiondump_and_persist(chunk, store.clone(), ctx.clone())
+            })
+        });
 
         s.spawn(|| -> Result<()> {
             let result = parse_fragmentation_ratio_and_persist(
@@ -383,26 +336,11 @@ where
             result
         });
 
-        let len = accesslogs.len();
-        if len <= 10 {
-            s.spawn(|| -> Result<()> {
-                let result = parse_accesslogs_and_persist(&accesslogs, store.clone(), ctx.clone());
-                if let Err(ref e) = result {
-                    warn!("Error during parsing/persisting: {e}");
-                }
-                result
-            });
-        } else {
-            for chunk in accesslogs.chunks(len / 16) {
-                s.spawn(|| -> Result<()> {
-                    let result = parse_accesslogs_and_persist(chunk, store.clone(), ctx.clone());
-                    if let Err(ref e) = result {
-                        warn!("Error during parsing/persisting: {e}");
-                    }
-                    result
-                });
-            }
-        }
+        s.spawn(|| {
+            persist_in_parallel(&accesslogs, |chunk| {
+                parse_accesslogs_and_persist(chunk, store.clone(), ctx.clone())
+            })
+        });
 
         // TODO:
         // let _query_monitoring
@@ -414,6 +352,25 @@ where
     }
 
     Ok(())
+}
+
+/// Runs `persist` over `files` on rayon's global pool: at most one chunk per
+/// worker (n workers, one per core by default), every chunk at least one file.
+/// Each chunk takes one pooled connection while it runs. Errors are logged, as
+/// for the kinds that run on a single thread.
+fn persist_in_parallel<F>(files: &[PathBuf], persist: F)
+where
+    F: Fn(&[PathBuf]) -> Result<()> + Sync,
+{
+    if files.is_empty() {
+        return;
+    }
+    let chunk_size = files.len().div_ceil(rayon::current_num_threads());
+    files.par_chunks(chunk_size).for_each(|chunk| {
+        if let Err(e) = persist(chunk) {
+            warn!("Error during parsing/persisting: {e}");
+        }
+    });
 }
 
 fn parse_fragmentation_ratio_and_persist(
