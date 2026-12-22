@@ -197,11 +197,12 @@ is the repo root (`src/`, `src-tauri/`, `package.json` at the top). The two
 workflows no longer use `sps/` paths.
 
 - `.github/workflows/ci.yml` runs on **every push to any branch** and on PRs:
-  svelte-check + vite build, `cargo fmt --check` + clippy + `cargo test`,
+  svelte-check + vite build, `cargo fmt --check` + clippy (no `cargo test`:
+  the tests need the real log bundles in `src-tauri/test`, never pushed),
   a schema.sql check (applies, idempotent, every `Tables` name exists), then
   linux and macOS bundles as artifacts. Switched from npm to pnpm (the repo
-  has no package-lock.json). Expect the first runs to fail on fmt/clippy or
-  tests: nothing had compiled when it was turned on.
+  has no package-lock.json). Expect the first runs to fail on fmt or clippy:
+  nothing had compiled when it was turned on.
 - `.github/workflows/release.yml` alone builds and publishes tags
   (`git tag vYYYY.MM.DD && git push origin vYYYY.MM.DD`).
 - On the Linux machine, the old checkout leaves untracked leftovers in `old/`

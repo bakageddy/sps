@@ -41,7 +41,9 @@ jobs:
       - run: pnpm run build
 
   rust:
-    name: rust (fmt, clippy, test)
+    # no cargo test: the tests read real log bundles from src-tauri/test,
+    # which is never pushed. clippy --all-targets still compiles the tests.
+    name: rust (fmt, clippy)
     runs-on: ubuntu-22.04
     defaults:
       run:
@@ -62,7 +64,6 @@ jobs:
           workspaces: src-tauri
       - run: cargo fmt --check
       - run: cargo clippy --all-targets
-      - run: cargo test
 
   schema:
     name: schema.sql (duckdb)
