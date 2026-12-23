@@ -9,7 +9,16 @@ rustflags = [
   # an in-memory database grows, up to wasm32's ceiling
   "-C", "link-arg=-sALLOW_MEMORY_GROWTH=1",
   "-C", "link-arg=-sMAXIMUM_MEMORY=4GB",
+  # JS the module imports (src/web.rs); relative to src-tauri, where cargo
+  # runs the link
+  "-C", "link-arg=--js-library=web/library.js",
 ]
+# The exports (_main, _sps_invoke, _sps_free) can't be listed here: these
+# flags also reach cargo's cdylib link of the lib, which has no main. They go
+# on the binary's link only:
+#   cargo rustc --profile web --target wasm32-unknown-emscripten --bin sps -- \
+#     -C link-arg=-sEXPORTED_FUNCTIONS=_main,_sps_invoke,_sps_free \
+#     -C link-arg=-sEXPORTED_RUNTIME_METHODS=ccall,UTF8ToString,FS
 
 # How the cc crate builds DuckDB's C++ for the Emscripten target
 [env]

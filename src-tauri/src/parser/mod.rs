@@ -41,7 +41,11 @@ impl Context {
 
     /// Queue `event`; None if nobody listens or the receiver is gone.
     pub fn emit(&self, event: IngestEvent) -> Option<()> {
-        self.events.as_ref()?.send(event).ok()
+        self.events.as_ref()?.send(event).ok()?;
+        // the browser module has no thread to read the queue: hand it on now
+        #[cfg(target_os = "emscripten")]
+        crate::web::drain_events();
+        Some(())
     }
 }
 

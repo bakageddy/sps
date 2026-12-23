@@ -1,10 +1,15 @@
-use std::sync::Mutex;
+// These work on the Store itself, not a connection. Opening or saving a file
+// is desktop-only: the browser's database lives in memory (web.rs answers
+// those two commands itself).
 
-use crate::handlers::types::*;
 use crate::store::Store;
-use crate::types::AppState;
-use tracing::instrument;
+#[cfg(not(target_os = "emscripten"))]
+use {
+    crate::handlers::types::DatabaseInfo, crate::types::AppState, std::sync::Mutex,
+    tracing::instrument,
+};
 
+#[cfg(not(target_os = "emscripten"))]
 #[instrument(skip(state))]
 #[tauri::command]
 pub fn open_database(
@@ -23,6 +28,7 @@ pub fn open_database(
     Ok(DatabaseInfo { path })
 }
 
+#[cfg(not(target_os = "emscripten"))]
 #[tauri::command]
 pub fn save_database(path: String, state: tauri::State<'_, Mutex<AppState>>) -> Result<(), String> {
     state
@@ -33,13 +39,14 @@ pub fn save_database(path: String, state: tauri::State<'_, Mutex<AppState>>) -> 
         .map_err(|e| e.to_string())
 }
 
+/// The database file's path; None for an in-memory database.
+pub fn serve_database_info(store: &Store) -> Result<Option<String>, String> {
+    store.path().map_err(|e| e.to_string())
+}
+
+#[cfg(not(target_os = "emscripten"))]
 #[instrument(skip(state))]
 #[tauri::command]
 pub fn database_info(state: tauri::State<'_, Mutex<AppState>>) -> Result<Option<String>, String> {
-    state
-        .lock()
-        .unwrap()
-        .store
-        .path()
-        .map_err(|e| e.to_string())
+    serve_database_info(&state.lock().unwrap().store)
 }
