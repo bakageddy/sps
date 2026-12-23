@@ -12,7 +12,7 @@
  * `#[serde(rename_all = "camelCase")]`, u64 ms timestamps.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 
 // ---------------------------------------------------------------------------
 // Types (mirror these as Rust structs)

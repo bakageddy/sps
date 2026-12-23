@@ -30,6 +30,9 @@
 	import { toggleQuickNote, openQuickNote, loadNotes } from "$lib/notes.svelte";
 	import { trackHistory, back, forward, canBack, canForward } from "$lib/navhistory.svelte";
 	import { db } from "$lib/database.svelte";
+	import { WEB } from "$lib/target";
+	import { engine } from "$lib/transport.svelte";
+	import { ingest } from "$lib/ingest.svelte";
 
 	let { children }: { children: Snippet } = $props();
 
@@ -69,6 +72,8 @@
 	const zoom = persisted("zoom", 1);
 
 	function applyZoom() {
+		// the browser build leaves zoom to the browser's own Ctrl+±
+		if (WEB) return;
 		// getCurrentWebview() THROWS (sync) outside Tauri — the .catch only
 		// covers the setZoom promise. Without the try, this line kills the
 		// whole app boot in any plain browser.
@@ -128,14 +133,17 @@
 				break;
 			case "+":
 			case "=": // the +/= key without shift reports "="
+				if (WEB) return; // the browser zooms itself
 				event.preventDefault();
 				setZoomLevel(zoom.value + 0.1);
 				break;
 			case "-":
+				if (WEB) return;
 				event.preventDefault();
 				setZoomLevel(zoom.value - 0.1);
 				break;
 			case "0":
+				if (WEB) return;
 				event.preventDefault();
 				setZoomLevel(1);
 				break;
@@ -165,7 +173,7 @@
 		children?: NavItem[];
 	}
 
-	const nav: NavItem[] = [
+	const allNav: NavItem[] = [
 		{ href: "/", label: "Ingest", icon: "ingest" },
 		// Connection Dumps leads the analyzers: it is the incident hub the
 		// others are resolved around (same order as the landing page).
@@ -248,6 +256,14 @@
 		// not an analyzer: the escape hatch when none of them asks your question
 		{ href: "/sql", label: "SQL Console", icon: "terminal" },
 	];
+	// the browser build has no Glowroot (it needs the desktop's HTTP client)
+	const nav = WEB ? allNav.filter((item) => item.href !== "/glowroot") : allNav;
+
+	// Browser build: the database lives in the page's memory, so leaving or
+	// reloading loses it. Ask first once something has been parsed.
+	function onbeforeunload(event: BeforeUnloadEvent) {
+		if (WEB && ingest.generation > 0) event.preventDefault();
+	}
 
 	// "jump to time": typed into the palette, it selects the nearest
 	// snapshot on the current analyzer (or the incident page, the hub, when
@@ -318,15 +334,15 @@
 			{ label: "Timezone: Bundle", hint: tzMode.value === "auto" ? "current" : "", run: () => (tzMode.value = "auto") },
 			{ label: "Timezone: Local", hint: tzMode.value === "local" ? "current" : "", run: () => (tzMode.value = "local") },
 			{ label: "Timezone: UTC", hint: tzMode.value === "utc" ? "current" : "", run: () => (tzMode.value = "utc") },
-			{ label: "Reset zoom", hint: "100%", run: () => setZoomLevel(1) },
 		);
+		if (!WEB) out.push({ label: "Reset zoom", hint: "100%", run: () => setZoomLevel(1) });
 		return out;
 	});
 </script>
 
 <!-- svelte:window attaches listeners to window with automatic cleanup —
      no addEventListener/onMount bookkeeping. -->
-<svelte:window onkeydown={onwindowkeydown} />
+<svelte:window onkeydown={onwindowkeydown} {onbeforeunload} />
 
 <div class="shell">
 	{#if !collapsed.value}
@@ -393,7 +409,15 @@
 			</nav>
 
 			<div class="footer">
-				<DatabaseControl />
+				{#if WEB}
+					<!-- nothing to open or save: the database is the page's -->
+					<p class="in-memory" title="Reloading or closing the tab clears it">
+						In memory
+						{#if engine.pending > 0}<span class="busy">· working…</span>{/if}
+					</p>
+				{:else}
+					<DatabaseControl />
+				{/if}
 				<ThemeControl />
 			</div>
 		</aside>
@@ -424,6 +448,13 @@
 	{/if}
 
 	<main>
+		{#if engine.state === "crashed"}
+			<p class="crashed" role="alert">
+				The analysis engine crashed and the parsed data is gone. Reload the
+				page to start again.
+				<span class="crash-detail">{engine.crash}</span>
+			</p>
+		{/if}
 		{#if showStrip}
 			<TimeStrip />
 		{/if}
@@ -442,6 +473,29 @@
 />
 
 <style>
+	.in-memory {
+		margin: 0;
+		font-size: 12px;
+		color: var(--fg-muted);
+	}
+	.busy {
+		color: var(--accent);
+	}
+	.crashed {
+		margin: 0;
+		padding: 10px 16px;
+		font-size: 13px;
+		color: var(--fg-strong);
+		background: color-mix(in srgb, var(--red) 18%, var(--bg-soft));
+	}
+	.crash-detail {
+		display: block;
+		margin-top: 2px;
+		font-family: var(--font-mono);
+		font-size: 11.5px;
+		color: var(--fg-muted);
+	}
+
 	.shell {
 		display: flex;
 		height: 100%;

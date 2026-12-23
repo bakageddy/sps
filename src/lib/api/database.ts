@@ -3,7 +3,7 @@
  * The user picks the location at runtime; empty/None = in-memory.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 
 export interface DatabaseInfo {
 	/** Absolute path of the backing file; null when running in-memory. */

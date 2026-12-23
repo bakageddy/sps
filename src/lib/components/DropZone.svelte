@@ -13,13 +13,25 @@
 	 * component unmounts — without it, navigating away and back would stack up
 	 * duplicate listeners. This is the classic legitimate $effect use:
 	 * syncing with an external event source.
+	 *
+	 * The browser build has no paths at all, only File objects: there the
+	 * HTML5 drop and an <input webkitdirectory> collect them, each dropped
+	 * folder's TOP level only (the backend reads a bundle folder flat; an
+	 * access/ subfolder is its own drop), and the worker mounts each folder
+	 * as one directory to parse — see $lib/transport.svelte `mount`.
 	 */
 	import { getCurrentWebview } from "@tauri-apps/api/webview";
 	import { open } from "@tauri-apps/plugin-dialog";
 	import { ingest, parse } from "$lib/ingest.svelte";
+	import { WEB } from "$lib/target";
+	import { engine, mount } from "$lib/transport.svelte";
 
 	let hovering = $state(false);
 	let pickError = $state<string | null>(null);
+	let folderInput = $state<HTMLInputElement>();
+
+	// the browser's engine takes a moment to load the first time
+	const loading = $derived(WEB && engine.state === "loading");
 
 	const parsing = $derived(ingest.state.status === "parsing");
 
@@ -49,6 +61,10 @@
 	 */
 	async function pick() {
 		pickError = null;
+		if (WEB) {
+			folderInput?.click();
+			return;
+		}
 		try {
 			const path = await open({
 				directory: true,
@@ -62,6 +78,7 @@
 	}
 
 	$effect(() => {
+		if (WEB) return; // the zone's own HTML5 handlers cover it
 		// getCurrentWebview() throws synchronously outside Tauri (browser
 		// dev/testing) — degrade to no drag-drop instead of killing boot.
 		let webview;
@@ -98,10 +115,99 @@
 			await parse(p);
 		}
 	}
+
+	// --- browser build: File objects instead of paths ---
+
+	/** Each group is one folder's files: mounted together, parsed once. */
+	async function parseGroups(groups: File[][]) {
+		for (const files of groups) {
+			if (files.length === 0) continue;
+			try {
+				await parse(await mount(files));
+			} catch (e) {
+				pickError = String(e);
+			}
+		}
+	}
+
+	/** Every entry of a dropped folder: readEntries hands them out in
+	 *  batches (about 100 in Chrome) until it returns an empty one. */
+	function readAll(dir: FileSystemDirectoryEntry): Promise<FileSystemEntry[]> {
+		const reader = dir.createReader();
+		const all: FileSystemEntry[] = [];
+		return new Promise((resolve, reject) => {
+			const next = () =>
+				reader.readEntries((batch) => {
+					if (batch.length === 0) resolve(all);
+					else {
+						all.push(...batch);
+						next();
+					}
+				}, reject);
+			next();
+		});
+	}
+
+	function fileOf(entry: FileSystemEntry): Promise<File> {
+		return new Promise((resolve, reject) =>
+			(entry as FileSystemFileEntry).file(resolve, reject),
+		);
+	}
+
+	function ondragover(event: DragEvent) {
+		event.preventDefault(); // without it the browser never fires drop
+		hovering = true;
+	}
+
+	async function ondrop(event: DragEvent) {
+		event.preventDefault();
+		hovering = false;
+		pickError = null;
+		// the entries must be taken before the first await: the drop's
+		// DataTransfer is emptied once the event handler yields
+		const entries = [...(event.dataTransfer?.items ?? [])]
+			.map((item) => item.webkitGetAsEntry())
+			.filter((entry) => entry !== null);
+		const loose: File[] = [];
+		const folders: File[][] = [];
+		for (const entry of entries) {
+			if (entry.isDirectory) {
+				const children = await readAll(entry as FileSystemDirectoryEntry);
+				folders.push(await Promise.all(children.filter((c) => c.isFile).map(fileOf)));
+			} else if (entry.isFile) {
+				loose.push(await fileOf(entry));
+			}
+		}
+		await parseGroups([loose, ...folders]);
+	}
+
+	function onpicked() {
+		// webkitdirectory lists the whole tree as "folder/…/name": keep the
+		// top level, like a drop
+		const files = [...(folderInput?.files ?? [])].filter(
+			(f) => f.webkitRelativePath.split("/").length === 2,
+		);
+		if (folderInput) folderInput.value = ""; // picking the same folder again still fires
+		void parseGroups([files]);
+	}
 </script>
 
-<div class="zone" class:hovering class:parsing>
-	{#if parsing}
+<!-- svelte-ignore a11y_no_static_element_interactions -->
+<div
+	class="zone"
+	class:hovering
+	class:parsing
+	ondragover={WEB ? ondragover : undefined}
+	ondragleave={WEB ? () => (hovering = false) : undefined}
+	ondrop={WEB ? ondrop : undefined}
+>
+	{#if WEB}
+		<input bind:this={folderInput} type="file" webkitdirectory hidden onchange={onpicked} />
+	{/if}
+	{#if loading}
+		<p class="big">Loading the analysis engine…</p>
+		<p class="sub">the first visit downloads it; later visits use the cache</p>
+	{:else if parsing}
 		<p class="big">Parsing…</p>
 		<p class="sub">results fill in below as files complete</p>
 	{:else}

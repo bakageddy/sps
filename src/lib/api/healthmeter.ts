@@ -8,7 +8,7 @@
  * string", not split across Rust and TS.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 
 /**
  * ```rust

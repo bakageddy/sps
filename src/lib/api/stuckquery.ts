@@ -11,7 +11,7 @@
  * camelCase JSON, u64 ms timestamps/durations.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 
 // ---------------------------------------------------------------------------
 // Snapshot rollups (one row per dump moment, for the snapshot list)

@@ -13,7 +13,7 @@
  *    assignment. The listeners are registered once at module init and never
  *    torn down, like lib/ingest.svelte.ts.
  */
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "$lib/transport.svelte";
 import { persisted } from "$lib/persisted.svelte";
 import { ensureOpen } from "$lib/database.svelte";
 import { parseZonedTime } from "$lib/timezone.svelte";

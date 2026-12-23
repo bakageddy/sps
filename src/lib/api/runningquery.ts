@@ -18,7 +18,7 @@
  * camelCase JSON, u64 ms timestamps/durations.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 import type {
 	MssqlSnapshot,
 	PgsqlSnapshot,

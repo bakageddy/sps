@@ -7,7 +7,7 @@
  * ./ingest-events.ts, so the command only validates and kicks the work off.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 
 /**
  * Validate the path and start parsing it in the background. Resolves as

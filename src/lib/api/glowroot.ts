@@ -19,7 +19,7 @@
  * either side.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 
 /** What `/backend/layout` told us about the collector. */
 export interface Collector {

@@ -22,7 +22,7 @@
  * (is it growing, or was it always like this?).
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 
 // ---------------------------------------------------------------------------
 // Types (mirror these as Rust structs)

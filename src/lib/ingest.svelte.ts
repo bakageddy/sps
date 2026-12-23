@@ -12,7 +12,7 @@
  * dance doesn't apply. (Events emitted before init would be lost, but
  * parsing can only be triggered after the UI is up.)
  */
-import { listen } from "@tauri-apps/api/event";
+import { listen } from "$lib/transport.svelte";
 import { parseLogs } from "$lib/api/logs";
 import { ensureOpen } from "$lib/database.svelte";
 import {

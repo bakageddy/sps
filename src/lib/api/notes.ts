@@ -8,7 +8,7 @@
  * u64 ms timestamps.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 
 export interface Note {
 	/** ms epoch when the note was created — the PRIMARY KEY (one person,

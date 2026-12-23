@@ -16,7 +16,7 @@
  * camelCase JSON, u64 ms timestamps.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 
 /** parser::threaddump::State::as_str() values, verbatim. */
 export type ThreadState =

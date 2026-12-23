@@ -1,6 +1,7 @@
 # build output
 /src-tauri/target
 /build
+/build-web
 /.svelte-kit
 /package
 node_modules

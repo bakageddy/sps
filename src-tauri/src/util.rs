@@ -181,6 +181,16 @@ pub fn parse_comma_separated_u64(value: &str) -> std::result::Result<u64, ParseI
     Ok(result)
 }
 
+/// `path` with symlinks resolved; None drops it. The browser module skips
+/// this: its files are WORKERFS mounts (no symlinks), where `realpath` isn't
+/// known to work, and a failure here would drop every file without a word.
+fn resolve(path: PathBuf) -> Option<PathBuf> {
+    #[cfg(not(target_os = "emscripten"))]
+    return path.canonicalize().ok();
+    #[cfg(target_os = "emscripten")]
+    return Some(path);
+}
+
 /// Reads the root directory and strips the entry file with the suffix and prefix
 /// and sorts them by reverse, as seen in log files like serverout0..49
 /// where 49 is the oldest and must be processed first and 0 is the latest
@@ -201,7 +211,7 @@ where
                 None
             }
         })
-        .flat_map(|e| e.canonicalize())
+        .flat_map(resolve)
         .collect();
     entries.sort_by_key(|p| {
         p.file_name()

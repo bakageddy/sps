@@ -12,7 +12,7 @@
  * editor), camelCase JSON.
  */
 
-import { invoke } from "@tauri-apps/api/core";
+import { invoke } from "$lib/transport.svelte";
 
 /** a schema column (from DuckDB's own catalog, never from the user's query) */
 export interface SqlColumn {
@@ -136,4 +136,13 @@ export function sqlSchema(): Promise<SqlTable[]> {
  */
 export function sqlExportCsv(sql: string, path: string): Promise<number> {
 	return invoke("sql_export_csv", { sql, path });
+}
+
+/**
+ * Browser build only: the same export (with header) returned as the CSV's
+ * text, for the page to offer as a download — a browser has no path to
+ * write to.
+ */
+export function sqlExportCsvText(sql: string): Promise<string> {
+	return invoke("sql_export_csv_text", { sql });
 }

@@ -15,10 +15,12 @@
 	 * just shows whatever error comes back, verbatim, under the editor.
 	 */
 	import { save } from "@tauri-apps/plugin-dialog";
+	import { WEB } from "$lib/target";
 	import {
 		sqlQuery,
 		sqlSchema,
 		sqlExportCsv,
+		sqlExportCsvText,
 		type SqlResult,
 		type SqlTable,
 	} from "$lib/api/sql";
@@ -95,6 +97,19 @@
 		if (!ready || statement === "") return;
 		error = null;
 		try {
+			if (WEB) {
+				// no path to write to: the CSV comes back as text and the
+				// browser saves it like any download
+				const text = await sqlExportCsvText(statement);
+				const url = URL.createObjectURL(new Blob([text], { type: "text/csv" }));
+				const a = document.createElement("a");
+				a.href = url;
+				a.download = "query.csv";
+				a.click();
+				URL.revokeObjectURL(url);
+				exportNote = "downloaded query.csv";
+				return;
+			}
 			const path = await save({
 				defaultPath: "query.csv",
 				filters: [{ name: "CSV", extensions: ["csv"] }],
