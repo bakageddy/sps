@@ -2,6 +2,8 @@
 /src-tauri/target
 /build
 /build-web
+# emscripten's cache (flake.nix shellHook)
+/.emcache
 /.svelte-kit
 /package
 node_modules

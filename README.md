@@ -87,6 +87,26 @@ sps glowroot runs -d traces.db
 
 The password for `--user` is read from `SPS_GLOWROOT_PASSWORD` or, with `--password-stdin`, from `stdin`. `sps glowroot ingest --help` lists the remaining options (duration band, filters, `--max-traces`/`--all`, workers and rate).
 
+## In the browser
+
+sps also runs entirely in a browser: the parsers and DuckDB are compiled to WebAssembly, and the logs are analyzed on the visitor's machine. `sps serve` hosts it; the logs never reach the server. It has every analyzer and the SQL console, but no Glowroot, and the database lives in the tab's memory (a reload clears it).
+
+`sps serve` is in binaries built with the `server` feature, which embed the site:
+
+```bash
+# in the dev shell from flake.nix: rust with the emscripten target, emscripten, node, pnpm
+nix develop --command pnpm build:web
+cd src-tauri && cargo build --release --features server
+
+# serves on http://127.0.0.1:8080
+sps serve
+
+# every interface, HTTPS with a PEM certificate and key
+sps serve --host 0.0.0.0 --port 8443 --cert fullchain.pem --key privkey.pem
+```
+
+Without Nix: [emsdk](https://emscripten.org/docs/getting_started/downloads.html) (the version CI pins in `.github/workflows/ci.yml`) and `rustup target add wasm32-unknown-emscripten`. The design and the details are in [handoff/wasm-server.md](handoff/wasm-server.md).
+
 # Installation
 
 ## Ubuntu

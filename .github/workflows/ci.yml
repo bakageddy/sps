@@ -1,6 +1,7 @@
 # CI for sps.
 #
 #   every push to any branch, and PRs:  frontend ∥ rust ∥ schema  →  bundle (linux + macos)
+#                                       web (browser build + sps serve, linux)
 #
 # Tags are not built here: release.yml builds and publishes them.
 # Bundles are built on ubuntu-22.04 on purpose: an AppImage/deb built against
@@ -105,6 +106,49 @@ jobs:
             exit 1
           fi
           echo "ok: $(echo "$actual" | grep -c .) tables, all $(echo "$expected" | grep -c .) Rust-referenced tables present"
+
+  # The browser build and `sps serve` (handoff/wasm-server.md): the Rust core
+  # for wasm32-unknown-emscripten, the site around it, then the native binary
+  # with that site embedded. Build only, linux only, for now.
+  web:
+    name: web (browser build, sps serve)
+    runs-on: ubuntu-22.04
+    env:
+      # keep in step with emcc in flake.nix (nixpkgs' emscripten)
+      EMSDK_VERSION: 6.0.9
+    steps:
+      - uses: actions/checkout@v4
+      - name: tauri system dependencies
+        # the server binary is the whole native crate, Tauri included
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev \
+            librsvg2-dev libxdo-dev libssl-dev pkg-config build-essential
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: ${{ env.EMSDK_VERSION }}
+          actions-cache-folder: emsdk-cache
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-emscripten
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - run: pnpm install --frozen-lockfile
+      # the module (CC/CXX/CXXFLAGS for the target come from
+      # src-tauri/.cargo/config.toml) and the site, into build-web/
+      - run: pnpm build:web
+      - name: sps serve
+        working-directory: src-tauri
+        run: cargo build --release --features server
 
   bundle:
     name: bundle (${{ matrix.name }})
