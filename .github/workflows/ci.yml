@@ -111,7 +111,8 @@ jobs:
 
   # The browser build and `sps serve` (handoff/wasm-server.md): the Rust core
   # for wasm32-unknown-emscripten, the site around it, then the native binary
-  # with that site embedded. Build only, linux only, for now.
+  # with that site embedded, uploaded as the run's sps-serve-linux-x86_64
+  # artifact. Linux only, for now.
   web:
     name: web (browser build, sps serve)
     runs-on: ubuntu-22.04
@@ -151,6 +152,14 @@ jobs:
       - name: sps serve
         working-directory: src-tauri
         run: cargo build --release --features server
+      # the CLI with the site embedded; Tauri is still linked in (roadmap:
+      # separate the GUI), so the host needs libwebkit2gtk-4.1 and GTK. The
+      # zip drops the executable bit: chmod +x after unzipping.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sps-serve-linux-x86_64
+          path: src-tauri/target/release/sps
+          if-no-files-found: error
 
   bundle:
     name: bundle (${{ matrix.name }})
