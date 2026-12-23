@@ -4805,7 +4805,7 @@ dependencies = [
 
 [[package]]
 name = "sps"
-version = "2026.12.24"
+version = "2026.12.25"
 dependencies = [
  "axum",
  "axum-server",
