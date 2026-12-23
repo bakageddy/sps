@@ -138,5 +138,6 @@ All five are done.
 - Downloading the database as a file.
 - Keeping notes in `localStorage`.
 - Size work (the module is about 26 MB, served compressed).
-- Publishing the `sps serve` binary from CI or a release.
+- **Separate the GUI from the server (roadmap):** `sps serve` is the whole native binary, so Tauri is linked in and a headless server needs `libwebkit2gtk-4.1` and GTK just to start. Plan: a default `gui` feature gating Tauri (`lib.rs`, `handlers/`, `types.rs`), with the server built as `--no-default-features --features server`.
+- Publishing the `sps serve` binary from a release: the ubuntu-22.04 leg of `release.yml` can build it after the bundles, in the same rust-cache.
 - Unmounting old WORKERFS mounts after a parse (they only hold file handles).

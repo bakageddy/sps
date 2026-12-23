@@ -75,6 +75,8 @@ jobs:
         run: |
           curl -sSfL -o duckdb.zip \
             "https://github.com/duckdb/duckdb/releases/download/${DUCKDB_CLI_VERSION}/duckdb_cli-linux-amd64.zip"
+          # unzip -d makes only the last folder, and runners no longer ship ~/.local
+          mkdir -p "$HOME/.local/bin"
           unzip -o duckdb.zip -d "$HOME/.local/bin"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
       # Store::init runs schema.sql on EVERY open, including of an existing
