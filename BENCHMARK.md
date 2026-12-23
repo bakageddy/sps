@@ -18,14 +18,13 @@ branch (December 2026). The spike has since been removed; it is in commit
 
 ## Setup
 
-| | |
-|---|---|
-| Data | one bundle's `access` folder: 59 files, 2519.3 MiB, 2,925,000 rows (29.25 lakh) |
-| Workers | 16 (rayon pool, files split into one chunk per worker, as in `persist_in_parallel`) |
-| Database | a fresh file with the real `schema.sql` for every run, unless noted |
-| Timing | parse + append + final `CHECKPOINT`; opening the database is not timed |
-| Page cache | warmed before the first mode, so no run is charged for disk reads |
-| Machine | Dinesh's test machine; hardware not recorded |
+|            |                                                                                     |
+| ---------- | ----------------------------------------------------------------------------------- |
+| Data       | one bundle's `access` folder: 59 files, 2519.3 MiB, 2,925,000 rows (29.25 lakh)     |
+| Workers    | 16 (rayon pool, files split into one chunk per worker, as in `persist_in_parallel`) |
+| Database   | a fresh file with the real `schema.sql` for every run, unless noted                 |
+| Timing     | parse + append + final `CHECKPOINT`; opening the database is not timed              |
+| Page cache | warmed before the first mode, so no run is charged for disk reads                   |
 
 Reproduce: restore the spike from `99635d5`, then run it from `src-tauri`:
 
@@ -42,12 +41,12 @@ with the current store it needs the appender-taking form.
 
 ## Modes
 
-| Mode | What it does |
-|---|---|
-| `parse` | parse only, nothing stored: the floor for everything else |
-| `rows/file` | today's code: `store::append_accesslogs`, one appender per file |
-| `rows/chunk` | the same row appends, one appender per worker for all its files |
-| `arrow/chunk` | Arrow `RecordBatch`es of 2048 rows, one appender per worker |
+| Mode           | What it does                                                                     |
+| -------------- | -------------------------------------------------------------------------------- |
+| `parse`        | parse only, nothing stored: the floor for everything else                        |
+| `rows/file`    | today's code: `store::append_accesslogs`, one appender per file                  |
+| `rows/chunk`   | the same row appends, one appender per worker for all its files                  |
+| `arrow/chunk`  | Arrow `RecordBatch`es of 2048 rows, one appender per worker                      |
 | `arrow/writer` | workers parse and build batches; one thread appends them all over one connection |
 
 ## Results (16 workers)
@@ -55,23 +54,23 @@ with the current store it needs the appender-taking form.
 Times are seconds for the whole bundle. Values marked ≈ were computed from a
 reported rows/s figure, as 2,925,000 rows ÷ rows/s.
 
-| Mode | On disk (default) | On disk, `checkpoint_threshold = '10GB'` | In memory | In memory, then `Store::persist` to a file |
-|---|---|---|---|---|
-| `parse` | 0.993 | 1.045 | 0.999 | 1.007 |
-| `rows/file` | ≈ 7.13 | **5.947** | ≈ 4.18 | 9.079 |
-| `rows/chunk` | ≈ 6.39 | 5.919 | ≈ 2.59 | 8.437 |
-| `arrow/chunk` | ≈ 6.36 | 6.177 | ≈ 2.79 | 7.980 |
-| `arrow/writer` | ≈ 7.13 | 7.380 | ≈ 32.5 | not measured |
+| Mode           | On disk (default) | On disk, `checkpoint_threshold = '10GB'` | In memory | In memory, then `Store::persist` to a file |
+| -------------- | ----------------- | ---------------------------------------- | --------- | ------------------------------------------ |
+| `parse`        | 0.993             | 1.045                                    | 0.999     | 1.007                                      |
+| `rows/file`    | ≈ 7.13            | **5.947**                                | ≈ 4.18    | 9.079                                      |
+| `rows/chunk`   | ≈ 6.39            | 5.919                                    | ≈ 2.59    | 8.437                                      |
+| `arrow/chunk`  | ≈ 6.36            | 6.177                                    | ≈ 2.79    | 7.980                                      |
+| `arrow/writer` | ≈ 7.13            | 7.380                                    | ≈ 32.5    | not measured                               |
 
 The same results as rows per second:
 
-| Mode | On disk (default) | On disk, 10GB threshold | In memory | Memory, then persist |
-|---|---|---|---|---|
-| `parse` | ~2,950,000 | ~2,800,000 | ~2,930,000 | ~2,900,000 |
-| `rows/file` | 410,000 | ≈ 492,000 | 700,000 | ≈ 322,000 |
-| `rows/chunk` | 458,000 | ≈ 494,000 | 1,130,000 | ≈ 347,000 |
-| `arrow/chunk` | 460,000 | ≈ 474,000 | 1,050,000 | ≈ 367,000 |
-| `arrow/writer` | 410,000 | ≈ 396,000 | 90,000 | not measured |
+| Mode           | On disk (default) | On disk, 10GB threshold | In memory  | Memory, then persist |
+| -------------- | ----------------- | ----------------------- | ---------- | -------------------- |
+| `parse`        | ~2,950,000        | ~2,800,000              | ~2,930,000 | ~2,900,000           |
+| `rows/file`    | 410,000           | ≈ 492,000               | 700,000    | ≈ 322,000            |
+| `rows/chunk`   | 458,000           | ≈ 494,000               | 1,130,000  | ≈ 347,000            |
+| `arrow/chunk`  | 460,000           | ≈ 474,000               | 1,050,000  | ≈ 367,000            |
+| `arrow/writer` | 410,000           | ≈ 396,000               | 90,000     | not measured         |
 
 Final `CHECKPOINT` alone: about **1 s** of the default on-disk time, measured
 with a run that left it out.
@@ -104,7 +103,7 @@ with a run that left it out.
 
 - Every figure is from a single run; differences under ~5% are noise.
 - The 10GB-threshold run also had `disabled_optimizers =
-  'compressed_materialization'` active in `schema.sql`; if the earlier runs
+'compressed_materialization'` active in `schema.sql`; if the earlier runs
   did not, two things changed at once. The pattern in finding 6 points to the
   threshold, but a `rows/file` run with only the optimizer line active would
   confirm it.
