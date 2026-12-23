@@ -40,14 +40,7 @@ enum ParserState {
 
 impl<'a> CPUMemStatsParser<'a> {
     pub fn new(data: &'a str) -> Self {
-        Self(
-            data,
-            ParserState::Initial,
-            Context {
-                zone: None,
-                handle: None,
-            },
-        )
+        Self(data, ParserState::Initial, Context::EMPTY)
     }
 
     pub fn with_context(data: &'a str, ctx: Context) -> Self {

@@ -1,9 +1,11 @@
 use std::collections::HashSet;
 
+use std::sync::mpsc::Sender;
+
 use serde::{Deserialize, Serialize};
-use tauri::{AppHandle, Emitter};
 use time_tz::Tz;
 
+use crate::handlers::types::IngestEvent;
 use crate::parser::tokenizer::Tokenizer;
 
 pub mod access;
@@ -20,27 +22,26 @@ pub mod stuckthread;
 pub mod threaddump;
 pub mod tokenizer;
 
+/// What a parse needs besides the bytes: the bundle's zone, and where its
+/// progress goes. Whoever starts the parse owns the receiving end: the desktop
+/// app forwards to the window, the CLI logs, the browser module drains it
+/// between files (it has no threads, so its channel must be unbounded).
 #[derive(Debug, Clone)]
 pub struct Context {
     pub zone: Option<&'static Tz>,
-    pub handle: Option<AppHandle>,
+    /// None = nobody listening
+    pub events: Option<Sender<IngestEvent>>,
 }
 
 impl Context {
     pub const EMPTY: Context = Context {
         zone: None,
-        handle: None,
+        events: None,
     };
 
-    pub fn emit<S>(&self, event: &str, payload: S) -> Option<()>
-    where
-        S: Serialize + Clone,
-    {
-        if let Some(ref handle) = self.handle {
-            handle.emit(event, payload).ok()
-        } else {
-            None
-        }
+    /// Queue `event`; None if nobody listens or the receiver is gone.
+    pub fn emit(&self, event: IngestEvent) -> Option<()> {
+        self.events.as_ref()?.send(event).ok()
     }
 }
 

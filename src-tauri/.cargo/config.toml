@@ -1,0 +1,20 @@
+# The browser module: cargo build --profile web --target wasm32-unknown-emscripten
+# Needs emcc on PATH. Nothing here touches native builds: every key is for the
+# Emscripten target only.
+
+[target.wasm32-unknown-emscripten]
+rustflags = [
+  # rustc links with emcc (the C driver): pull in libc++ / libc++abi for DuckDB
+  "-C", "link-arg=-sDEFAULT_TO_CXX",
+  # an in-memory database grows, up to wasm32's ceiling
+  "-C", "link-arg=-sALLOW_MEMORY_GROWTH=1",
+  "-C", "link-arg=-sMAXIMUM_MEMORY=4GB",
+]
+
+# How the cc crate builds DuckDB's C++ for the Emscripten target
+[env]
+CC_wasm32_unknown_emscripten = "emcc"
+CXX_wasm32_unknown_emscripten = "em++"
+AR_wasm32_unknown_emscripten = "emar"
+# rustc links with wasm exceptions; the C++ must use the same model
+CXXFLAGS_wasm32_unknown_emscripten = "-fwasm-exceptions"

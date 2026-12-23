@@ -1,3 +1,4 @@
+#[cfg(not(target_os = "emscripten"))]
 use memmap2::Mmap;
 use time_tz::{OffsetResult, PrimitiveDateTimeExt, TimeZone, Tz, timezones};
 
@@ -12,16 +13,17 @@ use crate::{
     },
     store::healthmeter::get_all_server_time,
 };
-#[cfg(unix)]
+#[cfg(all(unix, not(target_os = "emscripten")))]
 use memmap2::Advice;
+#[cfg(not(target_os = "emscripten"))]
 use rayon::{iter::ParallelIterator, slice::ParallelSlice};
 use std::{
     fs,
     num::NonZeroUsize,
     ops::Deref,
     path::{Path, PathBuf},
+    sync::mpsc::Sender,
 };
-use tauri::{AppHandle, Emitter};
 use time::{Date, PlainDateTime, Time, UtcDateTime, format_description::BorrowedFormatItem};
 use tracing::{error, info, warn};
 
@@ -37,17 +39,50 @@ use crate::{
 
 pub type Result<T> = std::result::Result<T, crate::error::Error>;
 
-pub fn map_file<P>(path: P) -> std::io::Result<Mmap>
+/// A whole file's bytes, read-only. Natively a memory map; on wasm, which has
+/// no mmap (Emscripten's files live in memory anyway), the file read into a
+/// buffer. Either way it derefs to `[u8]`, so parsers never see which.
+pub struct FileBytes(FileBacking);
+
+enum FileBacking {
+    #[cfg(not(target_os = "emscripten"))]
+    Mapped(Mmap),
+    #[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
+    Owned(Vec<u8>),
+}
+
+impl Deref for FileBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match &self.0 {
+            #[cfg(not(target_os = "emscripten"))]
+            FileBacking::Mapped(map) => map,
+            FileBacking::Owned(bytes) => bytes,
+        }
+    }
+}
+
+/// The file at `path` as bytes: mapped natively, read into memory on wasm.
+pub fn map_file<P>(path: P) -> std::io::Result<FileBytes>
 where
     P: AsRef<Path>,
 {
-    let handle = std::fs::File::open(path)?;
-    let map = unsafe { memmap2::Mmap::map(&handle)? };
+    #[cfg(not(target_os = "emscripten"))]
+    {
+        let handle = std::fs::File::open(path)?;
+        let map = unsafe { memmap2::Mmap::map(&handle)? };
 
-    #[cfg(unix)]
-    map.advise(Advice::Sequential)?;
+        #[cfg(unix)]
+        map.advise(Advice::Sequential)?;
 
-    Ok(map)
+        Ok(FileBytes(FileBacking::Mapped(map)))
+    }
+
+    #[cfg(target_os = "emscripten")]
+    {
+        Ok(FileBytes(FileBacking::Owned(std::fs::read(path)?)))
+    }
 }
 
 pub fn unix_timestamp_millis(
@@ -237,10 +272,13 @@ pub fn get_timezone_info(store: Store) -> Result<Option<&'static Tz>> {
     Ok(None)
 }
 
+/// Parse every selected kind under `root` into `store`. Progress goes to
+/// `events`; `threads` caps the native workers and is ignored in the browser
+/// module, which has no threads and parses one kind after another.
 pub fn parse_and_persist<P>(
     root: P,
     store: Store,
-    app: Option<AppHandle>,
+    events: Option<Sender<IngestEvent>>,
     zone: Option<&'static Tz>,
     selection: &Selection,
     threads: Option<NonZeroUsize>,
@@ -248,14 +286,6 @@ pub fn parse_and_persist<P>(
 where
     P: AsRef<Path>,
 {
-    // Every kind, and every chunk of the chunked kinds, runs on these workers,
-    // so at most `threads` files are being parsed and appended at once.
-    // num_threads(0) is rayon's default: RAYON_NUM_THREADS, else one per core.
-    let pool = rayon::ThreadPoolBuilder::new()
-        .num_threads(threads.map_or(0, NonZeroUsize::get))
-        .thread_name(|i| format!("sps-parse-{i}"))
-        .build()?;
-
     let LogFiles {
         threaddump,
         cpumonitoring,
@@ -269,18 +299,80 @@ where
         accesslogs,
     } = get_files(root, selection)?;
 
-    let result = parse_healthmeter_and_persist(&healthmeter, store.clone(), app.clone().as_ref());
-    if let Err(ref e) = result {
-        warn!("Error during parsing/persisting: {e}");
-    }
-
-    let zone = if zone.is_none() {
+    // HealthMeter first: it carries the bundle's zone, which every other
+    // kind's timestamps need
+    let mut ctx = Context { zone: None, events };
+    warn_on_error(parse_healthmeter_and_persist(
+        &healthmeter,
+        store.clone(),
+        &ctx,
+    ));
+    ctx.zone = if zone.is_none() {
         get_timezone_info(store.clone())?
     } else {
         zone
     };
-    let ctx = Context { zone, handle: app };
 
+    #[cfg(target_os = "emscripten")]
+    {
+        let _ = threads;
+        warn_on_error(parse_cpumemstats_and_persist(
+            &cpumemstats,
+            store.clone(),
+            ctx.clone(),
+        ));
+        warn_on_error(parse_cpumonitoring_and_persist(
+            &cpumonitoring,
+            store.clone(),
+            ctx.clone(),
+        ));
+        warn_on_error(parse_stuckthreads_and_persist(
+            &stuckthreads,
+            store.clone(),
+            ctx.clone(),
+        ));
+        warn_on_error(parse_threaddump_and_persist(
+            &threaddump,
+            store.clone(),
+            ctx.clone(),
+        ));
+        warn_on_error(parse_stuckqueries_and_persist(
+            &stuckqueries,
+            store.clone(),
+            ctx.clone(),
+        ));
+        warn_on_error(parse_runningqueries_and_persist(
+            &runningqueries,
+            store.clone(),
+            ctx.clone(),
+        ));
+        warn_on_error(parse_connectiondump_and_persist(
+            &connectiondump,
+            store.clone(),
+            ctx.clone(),
+        ));
+        warn_on_error(parse_fragmentation_ratio_and_persist(
+            &fragmentation_ratio,
+            store.clone(),
+            ctx.clone(),
+        ));
+        warn_on_error(parse_accesslogs_and_persist(
+            &accesslogs,
+            store.clone(),
+            ctx.clone(),
+        ));
+    }
+
+    // Every kind, and every chunk of the chunked kinds, runs on these workers,
+    // so at most `threads` files are being parsed and appended at once.
+    // num_threads(0) is rayon's default: RAYON_NUM_THREADS, else one per core.
+    #[cfg(not(target_os = "emscripten"))]
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(threads.map_or(0, NonZeroUsize::get))
+        .thread_name(|i| format!("sps-parse-{i}"))
+        .build()?;
+
+    #[cfg(not(target_os = "emscripten"))]
     pool.scope(|s| {
         s.spawn(|_| {
             warn_on_error(parse_cpumemstats_and_persist(
@@ -368,6 +460,7 @@ fn warn_on_error(result: Result<()>) {
 /// `parse_and_persist`): at most one chunk per worker, every chunk at least
 /// one file. Each chunk takes one pooled connection while it runs. Errors are
 /// logged, as for the kinds that run as a single task.
+#[cfg(not(target_os = "emscripten"))]
 fn persist_in_parallel<F>(files: &[PathBuf], persist: F)
 where
     F: Fn(&[PathBuf]) -> Result<()> + Sync,
@@ -388,31 +481,25 @@ fn parse_fragmentation_ratio_and_persist(
 ) -> Result<()> {
     let entries = entries
         .iter()
-        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+        .flat_map(|e| -> Result<(FileBytes, &Path)> { Ok((map_file(e)?, e)) });
     let cnx = store.get()?;
     let mut appender = store::appender(&cnx, Tables::FragmentationRatio)?;
     for (mmap, entry) in entries {
         info!("Parsing and Persisting: {:?}", entry.display());
         let result = FragmentationRatioParser::from_bytes_with_context(mmap.deref(), ctx.clone());
         if let Ok(parser) = result {
-            let _ = ctx.emit(
-                "ingest:file",
-                IngestEvent::File {
-                    kind: "FragmentationRatio",
-                    file: entry.to_path_buf(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::File {
+                kind: "FragmentationRatio",
+                file: entry.to_path_buf(),
+            });
             store::append_fragmentation_ratio(
                 &mut appender,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
-                        let _ = ctx.emit(
-                            "ingest:error",
-                            IngestEvent::Error {
-                                file: Some(entry.to_path_buf()),
-                                message: e.to_string(),
-                            },
-                        );
+                        let _ = ctx.emit(IngestEvent::Error {
+                            file: Some(entry.to_path_buf()),
+                            message: e.to_string(),
+                        });
                         warn!("Error during parsing {:?} due to {}", entry.display(), e);
                         None
                     } else {
@@ -422,13 +509,10 @@ fn parse_fragmentation_ratio_and_persist(
             )?;
         } else {
             let err = result.unwrap_err();
-            let _ = ctx.emit(
-                "ingest:error",
-                IngestEvent::Error {
-                    file: Some(entry.to_path_buf()),
-                    message: err.to_string(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::Error {
+                file: Some(entry.to_path_buf()),
+                message: err.to_string(),
+            });
             warn!(
                 "Cannot convert bytes of {:?} to UTF8 due to {:?}",
                 entry.display(),
@@ -444,7 +528,7 @@ fn parse_fragmentation_ratio_and_persist(
 fn parse_stuckqueries_and_persist(entries: &[PathBuf], store: Store, ctx: Context) -> Result<()> {
     let entries = entries
         .iter()
-        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+        .flat_map(|e| -> Result<(FileBytes, &Path)> { Ok((map_file(e)?, e)) });
 
     let cnx = store.get()?;
     let mut appenders = store::StuckQueryAppenders::open(&cnx)?;
@@ -452,24 +536,18 @@ fn parse_stuckqueries_and_persist(entries: &[PathBuf], store: Store, ctx: Contex
         info!("Parsing and Persisting: {:?}", entry.display());
         let result = StuckQueryParser::from_bytes_with_context(mmap.deref(), ctx.clone());
         if let Ok(parser) = result {
-            let _ = ctx.emit(
-                "ingest:file",
-                IngestEvent::File {
-                    kind: "stuckqueries",
-                    file: entry.to_path_buf(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::File {
+                kind: "stuckqueries",
+                file: entry.to_path_buf(),
+            });
             store::append_stuckqueries(
                 &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
-                        let _ = ctx.emit(
-                            "ingest:error",
-                            IngestEvent::Error {
-                                file: Some(entry.to_path_buf()),
-                                message: e.to_string(),
-                            },
-                        );
+                        let _ = ctx.emit(IngestEvent::Error {
+                            file: Some(entry.to_path_buf()),
+                            message: e.to_string(),
+                        });
                         warn!("Error during parsing {:?} due to {}", entry.display(), e);
                         None
                     } else {
@@ -479,13 +557,10 @@ fn parse_stuckqueries_and_persist(entries: &[PathBuf], store: Store, ctx: Contex
             )?;
         } else {
             let err = result.unwrap_err();
-            let _ = ctx.emit(
-                "ingest:error",
-                IngestEvent::Error {
-                    file: Some(entry.to_path_buf()),
-                    message: err.to_string(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::Error {
+                file: Some(entry.to_path_buf()),
+                message: err.to_string(),
+            });
             warn!(
                 "Cannot convert bytes of {:?} to UTF8 due to {:?}",
                 entry.display(),
@@ -505,7 +580,7 @@ pub fn parse_runningqueries_and_persist(
 ) -> Result<()> {
     let entries = entries
         .iter()
-        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+        .flat_map(|e| -> Result<(FileBytes, &Path)> { Ok((map_file(e)?, e)) });
 
     let cnx = store.get()?;
     let mut appenders = store::RunningQueryAppenders::open(&cnx)?;
@@ -513,13 +588,10 @@ pub fn parse_runningqueries_and_persist(
         info!("Parsing and Persisting: {:?}", entry.display());
         let result = RunningQueryParser::from_bytes_with_context(mmap.deref(), ctx.clone());
         if let Ok(parser) = result {
-            let _ = ctx.emit(
-                "ingest:file",
-                IngestEvent::File {
-                    kind: "runningqueries",
-                    file: entry.to_path_buf(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::File {
+                kind: "runningqueries",
+                file: entry.to_path_buf(),
+            });
             store::append_runningqueries(
                 &mut appenders,
                 parser.into_iter().flat_map(|item| {
@@ -527,13 +599,10 @@ pub fn parse_runningqueries_and_persist(
                         if let runningquery::error::Error::TableNotFound = e {
                             return None;
                         }
-                        let _ = ctx.emit(
-                            "ingest:error",
-                            IngestEvent::Error {
-                                file: Some(entry.to_path_buf()),
-                                message: e.to_string(),
-                            },
-                        );
+                        let _ = ctx.emit(IngestEvent::Error {
+                            file: Some(entry.to_path_buf()),
+                            message: e.to_string(),
+                        });
                         warn!("Error during parsing {:?} due to {}", entry.display(), e);
                         None
                     } else {
@@ -543,13 +612,10 @@ pub fn parse_runningqueries_and_persist(
             )?;
         } else {
             let err = result.unwrap_err();
-            let _ = ctx.emit(
-                "ingest:error",
-                IngestEvent::Error {
-                    file: Some(entry.to_path_buf()),
-                    message: err.to_string(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::Error {
+                file: Some(entry.to_path_buf()),
+                message: err.to_string(),
+            });
             warn!(
                 "Cannot convert bytes of {:?} to UTF8 due to {:?}",
                 entry.display(),
@@ -571,7 +637,7 @@ where
 {
     let entries = entries
         .iter()
-        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+        .flat_map(|e| -> Result<(FileBytes, &Path)> { Ok((map_file(e)?, e)) });
 
     let cnx = store.get()?;
     let mut appenders = store::CPUMonitoringAppenders::open(&cnx)?;
@@ -579,24 +645,18 @@ where
         info!("Parsing and Persisting: {:?}", entry.display());
         let result = CPUMonitoringParser::from_bytes_with_context(mmap.deref(), ctx.clone());
         if let Ok(parser) = result {
-            let _ = ctx.emit(
-                "ingest:file",
-                IngestEvent::File {
-                    kind: "CPUMonitoring",
-                    file: entry.to_path_buf(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::File {
+                kind: "CPUMonitoring",
+                file: entry.to_path_buf(),
+            });
             store::append_cpumonitoring(
                 &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
-                        let _ = ctx.emit(
-                            "ingest:error",
-                            IngestEvent::Error {
-                                file: Some(entry.to_path_buf()),
-                                message: e.to_string(),
-                            },
-                        );
+                        let _ = ctx.emit(IngestEvent::Error {
+                            file: Some(entry.to_path_buf()),
+                            message: e.to_string(),
+                        });
                         warn!("Error during parsing {:?} due to {}", entry.display(), e);
                         None
                     } else {
@@ -606,13 +666,10 @@ where
             )?;
         } else {
             let err = result.unwrap_err();
-            let _ = ctx.emit(
-                "ingest:error",
-                IngestEvent::Error {
-                    file: Some(entry.to_path_buf()),
-                    message: err.to_string(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::Error {
+                file: Some(entry.to_path_buf()),
+                message: err.to_string(),
+            });
             warn!(
                 "Cannot convert bytes of {:?} to UTF8 due to {:?}",
                 entry.display(),
@@ -632,7 +689,7 @@ pub fn parse_cpumemstats_and_persist(
 ) -> Result<()> {
     let entries = entries
         .iter()
-        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+        .flat_map(|e| -> Result<(FileBytes, &Path)> { Ok((map_file(e)?, e)) });
 
     let cnx = store.get()?;
     let mut appenders = store::CPUMemStatsAppenders::open(&cnx)?;
@@ -640,24 +697,18 @@ pub fn parse_cpumemstats_and_persist(
         info!("Parsing and Persisting: {:?}", entry.display());
         let parser = CPUMemStatsParser::from_bytes_with_context(mmap.deref(), ctx.clone());
         if let Ok(parser) = parser {
-            let _ = ctx.emit(
-                "ingest:file",
-                IngestEvent::File {
-                    kind: "cpumemstats",
-                    file: entry.to_path_buf(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::File {
+                kind: "cpumemstats",
+                file: entry.to_path_buf(),
+            });
             store::append_cpumemstats(
                 &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
-                        let _ = ctx.emit(
-                            "ingest:error",
-                            IngestEvent::Error {
-                                file: Some(entry.to_path_buf()),
-                                message: e.to_string(),
-                            },
-                        );
+                        let _ = ctx.emit(IngestEvent::Error {
+                            file: Some(entry.to_path_buf()),
+                            message: e.to_string(),
+                        });
                         warn!("Error during parsing {:?} due to {}", entry.display(), e);
                         None
                     } else {
@@ -667,13 +718,10 @@ pub fn parse_cpumemstats_and_persist(
             )?;
         } else {
             let err = parser.unwrap_err();
-            let _ = ctx.emit(
-                "ingest:error",
-                IngestEvent::Error {
-                    file: Some(entry.to_path_buf()),
-                    message: err.to_string(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::Error {
+                file: Some(entry.to_path_buf()),
+                message: err.to_string(),
+            });
             warn!(
                 "Cannot convert bytes of {:?} to UTF8 due to {:?}",
                 entry.display(),
@@ -693,7 +741,7 @@ pub fn parse_stuckthreads_and_persist(
 ) -> Result<()> {
     let entries = entries
         .iter()
-        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+        .flat_map(|e| -> Result<(FileBytes, &Path)> { Ok((map_file(e)?, e)) });
 
     let cnx = store.get()?;
     let mut appenders = store::StuckthreadAppenders::open(&cnx)?;
@@ -701,24 +749,18 @@ pub fn parse_stuckthreads_and_persist(
         info!("Parsing and persisting: {:?}", entry.display());
         let parser = StuckthreadParser::from_bytes_with_context(mmap.deref(), ctx.clone());
         if let Ok(parser) = parser {
-            let _ = ctx.emit(
-                "ingest:file",
-                IngestEvent::File {
-                    kind: "stuckthreads",
-                    file: entry.to_path_buf(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::File {
+                kind: "stuckthreads",
+                file: entry.to_path_buf(),
+            });
             store::append_stuckthread(
                 &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
-                        let _ = ctx.emit(
-                            "ingest:error",
-                            IngestEvent::Error {
-                                file: Some(entry.to_path_buf()),
-                                message: e.to_string(),
-                            },
-                        );
+                        let _ = ctx.emit(IngestEvent::Error {
+                            file: Some(entry.to_path_buf()),
+                            message: e.to_string(),
+                        });
                         warn!("Error during parsing {:?} due to {}", entry.display(), e);
                         None
                     } else {
@@ -728,13 +770,10 @@ pub fn parse_stuckthreads_and_persist(
             )?;
         } else {
             let err = parser.unwrap_err();
-            let _ = ctx.emit(
-                "ingest:error",
-                IngestEvent::Error {
-                    file: Some(entry.to_path_buf()),
-                    message: err.to_string(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::Error {
+                file: Some(entry.to_path_buf()),
+                message: err.to_string(),
+            });
             warn!(
                 "Cannot convert bytes of {:?} to UTF8 due to {:?}",
                 entry.display(),
@@ -750,7 +789,7 @@ pub fn parse_stuckthreads_and_persist(
 fn parse_connectiondump_and_persist(entries: &[PathBuf], store: Store, ctx: Context) -> Result<()> {
     let entries = entries
         .iter()
-        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+        .flat_map(|e| -> Result<(FileBytes, &Path)> { Ok((map_file(e)?, e)) });
     let cnx = store.get()?;
     let mut appenders = store::ConnectionDumpAppenders::open(&cnx)?;
     for (mmap, entry) in entries {
@@ -758,20 +797,17 @@ fn parse_connectiondump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
         let parser = ConnectionDumpParser::from_bytes_with_context(mmap.deref(), ctx.clone());
 
         if let Ok(parser) = parser {
-            let _ = ctx.emit(
-                "ingest:file",
-                IngestEvent::File {
-                    kind: "connectiondump",
-                    file: entry.to_path_buf(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::File {
+                kind: "connectiondump",
+                file: entry.to_path_buf(),
+            });
             store::append_connectiondump(
                 &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
                         if let crate::parser::connectiondump::error::Error::UnrecognizedConnectionDumpEntry(_) = e {
                         } else {
-                            let _ = ctx.emit("ingest:error", IngestEvent::Error { file: Some(entry.to_path_buf()), message: e.to_string() });
+                            let _ = ctx.emit(IngestEvent::Error { file: Some(entry.to_path_buf()), message: e.to_string() });
                             warn!(
                                 "Error during parsing {:?} due to {}",
                                 entry.display(),
@@ -786,13 +822,10 @@ fn parse_connectiondump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
             )?;
         } else {
             let err = parser.unwrap_err();
-            let _ = ctx.emit(
-                "ingest:error",
-                IngestEvent::Error {
-                    file: Some(entry.to_path_buf()),
-                    message: err.to_string(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::Error {
+                file: Some(entry.to_path_buf()),
+                message: err.to_string(),
+            });
             warn!(
                 "Cannot convert bytes of {:?} to UTF8 due to {:?}",
                 entry.display(),
@@ -808,7 +841,7 @@ fn parse_connectiondump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
 pub fn parse_threaddump_and_persist(entries: &[PathBuf], store: Store, ctx: Context) -> Result<()> {
     let entries = entries
         .iter()
-        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+        .flat_map(|e| -> Result<(FileBytes, &Path)> { Ok((map_file(e)?, e)) });
     let cnx = store.get()?;
     let mut appenders = store::ThreaddumpAppenders::open(&cnx)?;
 
@@ -816,24 +849,18 @@ pub fn parse_threaddump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
         info!("Parsing and persisting: {:?}", entry.display());
         let parser = ThreadDumpParser::from_bytes_with_context(mmap.deref(), ctx.clone());
         if let Ok(parser) = parser {
-            let _ = ctx.emit(
-                "ingest:file",
-                IngestEvent::File {
-                    kind: "threaddump",
-                    file: entry.to_path_buf(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::File {
+                kind: "threaddump",
+                file: entry.to_path_buf(),
+            });
             store::append_threaddump(
                 &mut appenders,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
-                        let _ = ctx.emit(
-                            "ingest:error",
-                            IngestEvent::Error {
-                                file: Some(entry.to_path_buf()),
-                                message: e.to_string(),
-                            },
-                        );
+                        let _ = ctx.emit(IngestEvent::Error {
+                            file: Some(entry.to_path_buf()),
+                            message: e.to_string(),
+                        });
                         warn!("Error during parsing {:?} due to {}", entry.display(), e);
                         None
                     } else {
@@ -843,13 +870,10 @@ pub fn parse_threaddump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
             )?;
         } else {
             let err = parser.unwrap_err();
-            let _ = ctx.emit(
-                "ingest:error",
-                IngestEvent::Error {
-                    file: Some(entry.to_path_buf()),
-                    message: err.to_string(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::Error {
+                file: Some(entry.to_path_buf()),
+                message: err.to_string(),
+            });
             warn!(
                 "Cannot convert bytes of {:?} to UTF8 due to {:?}",
                 entry.display(),
@@ -865,32 +889,26 @@ pub fn parse_threaddump_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
 pub fn parse_accesslogs_and_persist(entries: &[PathBuf], store: Store, ctx: Context) -> Result<()> {
     let entries = entries
         .iter()
-        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+        .flat_map(|e| -> Result<(FileBytes, &Path)> { Ok((map_file(e)?, e)) });
     let cnx = store.get()?;
     let mut appender = store::appender(&cnx, Tables::AccessLogs)?;
     for (mmap, entry) in entries {
         info!("Parsing and persisting {:?}", entry.display());
         let parser = AccessLogParser::from_bytes_with_context(mmap.deref(), ctx.clone());
         if let Ok(parser) = parser {
-            let _ = ctx.emit(
-                "ingest:file",
-                IngestEvent::File {
-                    kind: "accesslogs",
-                    file: entry.to_path_buf(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::File {
+                kind: "accesslogs",
+                file: entry.to_path_buf(),
+            });
 
             store::append_accesslogs(
                 &mut appender,
                 parser.into_iter().flat_map(|item| {
                     if let Err(e) = item {
-                        let _ = ctx.emit(
-                            "ingest:error",
-                            IngestEvent::Error {
-                                file: Some(entry.to_path_buf()),
-                                message: e.to_string(),
-                            },
-                        );
+                        let _ = ctx.emit(IngestEvent::Error {
+                            file: Some(entry.to_path_buf()),
+                            message: e.to_string(),
+                        });
                         warn!("Error during parsing {:?} due to {}", entry.display(), e);
                         None
                     } else {
@@ -900,13 +918,10 @@ pub fn parse_accesslogs_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
             )?;
         } else {
             let err = parser.unwrap_err();
-            let _ = ctx.emit(
-                "ingest:error",
-                IngestEvent::Error {
-                    file: Some(entry.to_path_buf()),
-                    message: err.to_string(),
-                },
-            );
+            let _ = ctx.emit(IngestEvent::Error {
+                file: Some(entry.to_path_buf()),
+                message: err.to_string(),
+            });
             warn!(
                 "Cannot convert bytes of {:?} to UTF8 due to {:?}",
                 entry.display(),
@@ -922,27 +937,21 @@ pub fn parse_accesslogs_and_persist(entries: &[PathBuf], store: Store, ctx: Cont
 pub fn parse_healthmeter_and_persist(
     entries: &[PathBuf],
     store: Store,
-    app: Option<&AppHandle>,
+    ctx: &Context,
 ) -> Result<()> {
     let entries = entries
         .iter()
-        .flat_map(|e| -> Result<(Mmap, &Path)> { Ok((map_file(e)?, e)) });
+        .flat_map(|e| -> Result<(FileBytes, &Path)> { Ok((map_file(e)?, e)) });
     let cnx = store.get()?;
     let mut appender = store::appender(&cnx, Tables::HealthMeter)?;
     for (mmap, entry) in entries {
         info!("Parsing and persisting: {:?}", entry.display());
         let parser = HealthMeterParser::try_from(mmap.deref());
         if let Ok(parser) = parser {
-            if let Some(a) = app {
-                a.emit(
-                    "ingest:file",
-                    IngestEvent::File {
-                        kind: "healthmeter",
-                        file: entry.to_path_buf(),
-                    },
-                )
-                .unwrap()
-            }
+            let _ = ctx.emit(IngestEvent::File {
+                kind: "healthmeter",
+                file: entry.to_path_buf(),
+            });
 
             store::append_healthmeter(
                 &mut appender,
@@ -950,16 +959,11 @@ pub fn parse_healthmeter_and_persist(
                     if let Err(e) = item {
                         if let healthmeter::error::Error::InvalidKey = e {
                             return None;
-                        } else if let Some(a) = app {
-                            a.emit(
-                                "ingest:error",
-                                IngestEvent::Error {
-                                    file: Some(entry.to_path_buf()),
-                                    message: e.to_string(),
-                                },
-                            )
-                            .unwrap()
                         }
+                        let _ = ctx.emit(IngestEvent::Error {
+                            file: Some(entry.to_path_buf()),
+                            message: e.to_string(),
+                        });
                         warn!("Error during parsing {:?} due to {}", entry.display(), e);
                         None
                     } else {
@@ -969,16 +973,10 @@ pub fn parse_healthmeter_and_persist(
             )?;
         } else {
             let err = parser.unwrap_err();
-            if let Some(a) = app {
-                a.emit(
-                    "ingest:error",
-                    IngestEvent::Error {
-                        file: Some(entry.to_path_buf()),
-                        message: err.to_string(),
-                    },
-                )
-                .unwrap()
-            }
+            let _ = ctx.emit(IngestEvent::Error {
+                file: Some(entry.to_path_buf()),
+                message: err.to_string(),
+            });
             warn!(
                 "Cannot convert bytes of {:?} to UTF8 due to {:?}",
                 entry.display(),

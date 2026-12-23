@@ -24,6 +24,18 @@ pub enum IngestEvent {
     Finished,
 }
 
+impl IngestEvent {
+    /// The event's name on the frontend (src/lib/api/ingest-events.ts).
+    pub fn name(&self) -> &'static str {
+        match self {
+            IngestEvent::Start { .. } => "ingest:started",
+            IngestEvent::File { .. } => "ingest:file",
+            IngestEvent::Error { .. } => "ingest:error",
+            IngestEvent::Finished => "ingest:finished",
+        }
+    }
+}
+
 #[derive(Debug, Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DumpSummary {

@@ -3,6 +3,7 @@ use crate::types::{AppState, Selection};
 use crate::util;
 use std::path::PathBuf;
 use std::sync::Mutex;
+use std::sync::mpsc;
 use tauri::AppHandle;
 use tauri::Emitter;
 use tracing::instrument;
@@ -16,26 +17,35 @@ pub async fn parse_logs(
 ) -> Result<(), String> {
     let store = state.lock().unwrap().store.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        app_handle
-            .emit(
-                "ingest:started",
-                IngestEvent::Start {
-                    path: PathBuf::from(&path),
-                },
-            )
-            .unwrap();
-        if let Err(e) = util::parse_and_persist(
+        // The parse queues its progress; this thread hands it to the window.
+        // Start and Finished go through the same queue, so they stay in order
+        // around the file events.
+        let (events, received) = mpsc::channel::<IngestEvent>();
+        let forward = std::thread::spawn(move || {
+            for event in received {
+                let _ = app_handle.emit(event.name(), &event);
+            }
+        });
+
+        let _ = events.send(IngestEvent::Start {
+            path: PathBuf::from(&path),
+        });
+        let result = util::parse_and_persist(
             path.clone(),
             store,
-            Some(app_handle.clone()),
+            Some(events.clone()),
             None,
             &Selection::ALL,
             None,
-        ) {
-            return Err(format!("Error during parsing {path}: {e}"));
-        };
-        app_handle.emit("ingest:finished", ()).unwrap();
-        Ok(())
+        );
+        if result.is_ok() {
+            let _ = events.send(IngestEvent::Finished);
+        }
+        // the last sender gone ends the forwarding loop
+        drop(events);
+        let _ = forward.join();
+
+        result.map_err(|e| format!("Error during parsing {path}: {e}"))
     })
     .await
     .map_err(|e| e.to_string())?

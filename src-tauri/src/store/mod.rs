@@ -3,7 +3,10 @@ pub mod cpumemstats;
 pub mod cpumonitoring;
 pub mod error;
 pub mod fragmentation_ratio;
+// Glowroot needs tokio and HTTP: not in the browser module
+#[cfg(not(target_os = "emscripten"))]
 pub mod glowroot;
+#[cfg(not(target_os = "emscripten"))]
 pub mod glowroot_view;
 pub mod healthmeter;
 pub mod note;
@@ -16,8 +19,13 @@ pub mod types;
 
 use std::{iter, num::NonZeroU32, path::Path};
 
-use duckdb::{Appender, Connection, DuckdbConnectionManager, params};
+#[cfg(not(target_os = "emscripten"))]
+use duckdb::DuckdbConnectionManager;
+use duckdb::{Appender, Connection, params};
+#[cfg(not(target_os = "emscripten"))]
 use r2d2::{Pool, PooledConnection};
+#[cfg(target_os = "emscripten")]
+use std::rc::Rc;
 
 use crate::{
     parser::{
@@ -38,16 +46,91 @@ use crate::{
     store::{self, tables::Tables},
 };
 
+/// What `Store::get` hands out: a pooled connection natively, a clone of the
+/// one connection in the browser module. Both deref to `Connection`.
+#[cfg(not(target_os = "emscripten"))]
+pub type Cnx = PooledConnection<DuckdbConnectionManager>;
+#[cfg(target_os = "emscripten")]
+pub type Cnx = Connection;
+
+#[cfg(not(target_os = "emscripten"))]
 pub struct Store(Pool<DuckdbConnectionManager>);
 
+/// The browser module has no threads, so no r2d2 (its pool starts a reaper
+/// thread): one connection, and `get` hands out `try_clone`s of it, which
+/// share its database.
+#[cfg(target_os = "emscripten")]
+pub struct Store(Rc<Connection>);
+
+#[cfg(target_os = "emscripten")]
+impl Store {
+    pub fn init<P>(path: Option<P>) -> Result<Self, store::error::Error>
+    where
+        P: AsRef<Path>,
+    {
+        let cnx = match path {
+            Some(path) => Connection::open(path)?,
+            None => Connection::open_in_memory()?,
+        };
+        // no worker threads: the module is built without pthreads
+        cnx.execute_batch("SET threads = 1;")?;
+        cnx.execute_batch(include_str!("../../schema.sql"))?;
+        Ok(Self(Rc::new(cnx)))
+    }
+
+    /// `connections` is for the native pool; there is one connection here.
+    pub fn init_with_size<P>(
+        path: Option<P>,
+        _connections: NonZeroU32,
+    ) -> Result<Self, store::error::Error>
+    where
+        P: AsRef<Path>,
+    {
+        Self::init(path)
+    }
+
+    pub fn get(&self) -> Result<Cnx, store::error::Error> {
+        Ok(self.0.try_clone()?)
+    }
+}
+
+impl Store {
+    pub fn path(&self) -> Result<Option<String>, store::error::Error> {
+        let cnx = self.get()?;
+        let path = cnx.path().map(|p| p.to_string_lossy().to_string());
+        Ok(path)
+    }
+
+    pub fn checkpoint(&self) -> Result<(), store::error::Error> {
+        let cnx = self.get()?;
+        let query = "CHECKPOINT;";
+        cnx.execute_batch(query)?;
+        Ok(())
+    }
+
+    pub fn persist<P>(&self, path: P) -> Result<(), store::error::Error>
+    where
+        P: AsRef<Path>,
+    {
+        let cnx = self.get()?;
+        let path = path.as_ref();
+        let query = format!(
+            r"
+                ATTACH '{}' AS target;
+                COPY FROM DATABASE memory TO target;
+                DETACH target;
+            ",
+            path.display()
+        );
+        cnx.execute_batch(&query)?;
+        Ok(())
+    }
+}
+
+#[cfg(not(target_os = "emscripten"))]
 impl Store {
     pub fn pool(&self) -> Pool<DuckdbConnectionManager> {
         self.0.clone()
-    }
-    pub fn path(&self) -> Result<Option<String>, store::error::Error> {
-        let cnx = self.0.get()?;
-        let path = cnx.path().map(|p| p.to_string_lossy().to_string());
-        Ok(path)
     }
     pub fn init<P>(path: Option<P>) -> Result<Self, store::error::Error>
     where
@@ -79,32 +162,7 @@ impl Store {
         Ok(Self(pool))
     }
 
-    pub fn checkpoint(&self) -> Result<(), store::error::Error> {
-        let cnx = self.0.get()?;
-        let query = "CHECKPOINT;";
-        cnx.execute_batch(query)?;
-        Ok(())
-    }
-
-    pub fn persist<P>(&self, path: P) -> Result<(), store::error::Error>
-    where
-        P: AsRef<Path>,
-    {
-        let cnx = self.0.get()?;
-        let path = path.as_ref();
-        let query = format!(
-            r"
-                ATTACH '{}' AS target;
-                COPY FROM DATABASE memory TO target;
-                DETACH target;
-            ",
-            path.display()
-        );
-        cnx.execute_batch(&query)?;
-        Ok(())
-    }
-
-    pub fn get(&self) -> Result<PooledConnection<DuckdbConnectionManager>, store::error::Error> {
+    pub fn get(&self) -> Result<Cnx, store::error::Error> {
         Ok(self.0.get()?)
     }
 }

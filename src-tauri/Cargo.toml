@@ -18,26 +18,33 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+# Shared by the desktop app, the CLI and the browser module
+# (wasm32-unknown-emscripten, see handoff/wasm-server.md).
 [dependencies]
-tauri = { version = "2", features = [] }
-tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-duckdb = { version = "1.10505.0", features = ["bundled", "r2d2"] }
+# exact: duckdb-rs encodes DuckDB's version in its minor, and a caret
+# requirement silently moved a build to DuckDB 2.x once
+duckdb = { version = "=1.10505.0", features = ["bundled"] }
 tracing = { version = "0.1.44", features = ["log"] }
 thiserror = "2.0.20"
-clap = { version = "4.6.6", features = ["derive", "env"] }
 time = { version = "0.3.55", features = ["parsing", "formatting", "macros"] }
-memmap2 = "0.9.11"
 memchr = "2.8.3"
-rayon = "1.11"
 simdutf8 = "0.1.5"
-r2d2 = "0.8.10"
-mimalloc = { version = "0.1.52", features = ["extended", "v2"] }
 tracing-subscriber = "0.3.23"
-tauri-plugin-dialog = "2"
 serde_with = "3.23.0"
 time-tz = { version = "2.0.0", features = ["thiserror"] }
+
+# Native only: the desktop app, the CLI, Glowroot, threads, mmap, log files.
+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+duckdb = { version = "=1.10505.0", features = ["bundled", "r2d2"] }
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+clap = { version = "4.6.6", features = ["derive", "env"] }
+rayon = "1.11"
+r2d2 = "0.8.10"
+mimalloc = { version = "0.1.52", features = ["extended", "v2"] }
 reqwest = { version = "0.13.5", features = ["cookies", "json", "rustls", "gzip", "query"] }
 url = { version = "2.5.8", features = ["std"] }
 tokio = { version = "~1.53", features = ["sync", "time", "rt", "macros", "signal"] }
@@ -46,6 +53,7 @@ futures-util = "0.3.34"
 fastrand = "2.5.0"
 directories = "6.0.0"
 tracing-appender = "0.2.5"
+memmap2 = "0.9.11"
 
 [dev-dependencies]
 # virtual time, so tests of pauses and rate limits do not really wait
@@ -59,6 +67,13 @@ opt-level = 3
 panic = "abort"
 strip = true
 incremental = false
+
+# The browser module: release, but panics unwind (Emscripten builds with wasm
+# exceptions), so a panic in one call can become an error instead of killing
+# the worker.
+[profile.web]
+inherits = "release"
+panic = "unwind"
 
 [profile.dev]
 codegen-units = 256

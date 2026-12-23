@@ -1,7 +1,11 @@
+#[cfg(not(target_os = "emscripten"))]
 use crate::ingest::session::GlowrootState;
+#[cfg(not(target_os = "emscripten"))]
 use crate::store::Store;
 use std::{num::TryFromIntError, path::PathBuf};
 
+/// The desktop app's state, managed by Tauri.
+#[cfg(not(target_os = "emscripten"))]
 pub struct AppState {
     pub store: Store,
     pub glowroot: GlowrootState,
@@ -22,7 +26,8 @@ pub struct LogFiles {
 
 /// A kind of log `sps parse --only` can pick. HealthMeter is not one: it
 /// carries the bundle's zone, so it is read unless `--no-healthmeter`.
-#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "emscripten"), derive(clap::ValueEnum))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LogKind {
     Cpumemstats,
     Cpumonitoring,

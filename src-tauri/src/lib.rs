@@ -1,41 +1,65 @@
-pub mod agents;
-pub mod arg;
+// Built twice: natively (the desktop app and the CLI) and as the browser
+// module for wasm32-unknown-emscripten (see handoff/wasm-server.md), which
+// leaves out everything gated on `not(target_os = "emscripten")`.
+
 pub mod error;
 pub mod handlers;
-pub mod ingest;
-pub mod logging;
 pub mod parser;
 pub mod store;
 pub mod types;
 pub mod util;
 
+#[cfg(not(target_os = "emscripten"))]
+pub mod agents;
+#[cfg(not(target_os = "emscripten"))]
+pub mod arg;
+#[cfg(not(target_os = "emscripten"))]
+pub mod ingest;
+#[cfg(not(target_os = "emscripten"))]
+pub mod logging;
+
+#[cfg(target_os = "emscripten")]
+pub mod web;
+
+#[cfg(not(target_os = "emscripten"))]
 use std::path::PathBuf;
+#[cfg(not(target_os = "emscripten"))]
 use std::sync::Mutex;
 
+#[cfg(not(target_os = "emscripten"))]
 use crate::{
     arg::{AgentsTopic, Command},
     store::{Store, sql},
     types::AppState,
 };
+#[cfg(not(target_os = "emscripten"))]
 use arg::AppArgs;
+#[cfg(not(target_os = "emscripten"))]
 use clap::Parser;
+#[cfg(not(target_os = "emscripten"))]
 use handlers::{
     connectiondump::*, cpumemstats::*, cpumonitoring::*, database::*, fragmentation_ratio::*,
     healthmeter::*, notes::*, parse::*, runningquery::*, sql::*, stuckquery::*, stuckthread::*,
     threaddump::*,
 };
+#[cfg(not(target_os = "emscripten"))]
 use ingest::browse::{
     glowroot_facets, glowroot_scatter, glowroot_trace_detail, glowroot_trace_profile,
     glowroot_transactions,
 };
+#[cfg(not(target_os = "emscripten"))]
 use ingest::handlers::{
     glowroot_agent_layout, glowroot_agents, glowroot_cancel, glowroot_connect, glowroot_count,
     glowroot_disconnect, glowroot_fetch_trace, glowroot_ingest, glowroot_login, glowroot_runs,
 };
+#[cfg(not(target_os = "emscripten"))]
 use ingest::session::GlowrootState;
+#[cfg(not(target_os = "emscripten"))]
 use tauri::Manager;
+#[cfg(not(target_os = "emscripten"))]
 use tracing::{info, warn};
 
+#[cfg(not(target_os = "emscripten"))]
 pub fn launch(database: Option<PathBuf>) {
     let database = database.clone();
     tauri::Builder::default()
@@ -132,6 +156,7 @@ pub fn launch(database: Option<PathBuf>) {
         .expect("error while running tauri application");
 }
 
+#[cfg(not(target_os = "emscripten"))]
 pub fn run() {
     logging::init();
     let args = AppArgs::parse();
