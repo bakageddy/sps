@@ -54,6 +54,11 @@ fastrand = "2.5.0"
 directories = "6.0.0"
 tracing-appender = "0.2.5"
 memmap2 = "0.9.11"
+# feature `server` (sps serve)
+axum = { version = "0.8.9", optional = true }
+tower-http = { version = "0.7.1", features = ["compression-gzip", "compression-br", "set-header"], optional = true }
+axum-server = { version = "0.9.2", features = ["tls-rustls"], optional = true }
+rust-embed = { version = "8.14.0", features = ["mime-guess"], optional = true }
 
 [dev-dependencies]
 # virtual time, so tests of pauses and rate limits do not really wait
@@ -79,3 +84,15 @@ panic = "unwind"
 codegen-units = 256
 incremental = true
 strip = false
+
+[features]
+# `sps serve`: an HTTPS-capable static server for the browser build, which it
+# embeds (build-web/, from `pnpm build:web`; build.rs checks it is there)
+server = [
+  "dep:axum",
+  "dep:tower-http",
+  "dep:axum-server",
+  "dep:rust-embed",
+  "tokio/rt-multi-thread",
+  "tokio/net",
+]

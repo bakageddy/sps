@@ -17,6 +17,8 @@ pub mod arg;
 pub mod ingest;
 #[cfg(not(target_os = "emscripten"))]
 pub mod logging;
+#[cfg(all(feature = "server", not(target_os = "emscripten")))]
+pub mod serve;
 
 #[cfg(target_os = "emscripten")]
 pub mod web;
@@ -164,6 +166,19 @@ pub fn run() {
         match command {
             Command::Launch { database } => {
                 launch(database);
+            }
+            #[cfg(feature = "server")]
+            Command::Serve {
+                host,
+                port,
+                cert,
+                key,
+            } => {
+                std::process::exit(serve::main(serve::Options {
+                    host,
+                    port,
+                    tls: cert.zip(key),
+                }));
             }
             Command::Agents { topic } => {
                 let guide = match topic {

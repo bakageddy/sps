@@ -46,6 +46,28 @@ pub enum Command {
         threads: Option<NonZeroUsize>,
     },
 
+    /// Serves the browser build of sps (embedded in this binary) over HTTP,
+    /// or HTTPS with --cert and --key. Logs are analyzed in the visitor's
+    /// browser and never reach this server.
+    #[cfg(feature = "server")]
+    Serve {
+        /// Address to listen on; 0.0.0.0 for every interface
+        #[arg(long, default_value = "127.0.0.1")]
+        host: String,
+
+        /// Port to listen on
+        #[arg(long, short, default_value_t = 8080)]
+        port: u16,
+
+        /// PEM certificate (chain) for HTTPS; needs --key
+        #[arg(long, requires = "key")]
+        cert: Option<PathBuf>,
+
+        /// PEM private key for HTTPS; needs --cert
+        #[arg(long, requires = "cert")]
+        key: Option<PathBuf>,
+    },
+
     /// Launches the GUI with the --database
     Launch {
         /// Lauches the application with the given database path
